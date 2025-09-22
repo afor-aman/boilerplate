@@ -34,6 +34,7 @@ export const auth = betterAuth({
     emailAndPassword: {
         enabled: true,
         autoSignIn: false,
+        requireEmailVerification: false,
     },
     database: drizzleAdapter(db, {
         provider: 'pg',
