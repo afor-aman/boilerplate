@@ -3,6 +3,7 @@ import { jwt } from "better-auth/plugins";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { db } from "@/db/drizzle";
 import { nextCookies } from "better-auth/next-js";
+import { schema } from "@/db/schema";
 
 export const auth = betterAuth({
     emailAndPassword: {    
@@ -10,6 +11,7 @@ export const auth = betterAuth({
     },
     database: drizzleAdapter(db, {
         provider: "pg",
+        schema: schema,
     }),
     plugins: [jwt(), nextCookies()],
 });
