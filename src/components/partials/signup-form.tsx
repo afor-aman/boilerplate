@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { signUp } from "@/utils/authHelperClient";
+import { useRouter } from "next/navigation";
 
 export function SignupForm({
   className,
@@ -20,7 +21,7 @@ export function SignupForm({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
-
+  const router = useRouter();
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault(); // Prevent default form submission and page refresh
     setIsLoading(true);
@@ -72,6 +73,7 @@ export function SignupForm({
           id: loadingToastId,
           description: <span className="text-green-500">Your account has been created. You can now sign in.</span>,
         });
+        router.push("/login");
       }
     } catch (err) {
       const errorMessage = "Signup failed. Please try again.";

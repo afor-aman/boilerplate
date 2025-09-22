@@ -18,15 +18,26 @@ export const signUp = async (email: string, password: string, name: string, imag
 
 export const signIn = async (email: string, password: string) => {
 	try {
-		console.log(email, password);
-		const { data, error } = await authClient.signIn.email({
+		const { data, error } = await authClient.signIn.email({fetchOptions: {
+            onError: async (context) => {
+                const { response } = context;
+                if (response.status === 429) {
+                    const retryAfter = response.headers.get("X-Retry-After");
+                    throw {
+                        type: "rate_limit",
+                        retryAfter,
+                      };
+                }
+            },
+        },
 			email,
 			password,
 		});
-		console.log(data, error);
 		return { data, error };
-	} catch (error) {
-		console.log(error);
+	} catch (error: any) {
+        if(error.type === "rate_limit") {
+            return { data: null, error: { message: `Rate limit exceeded. Retry after ${error.retryAfter} seconds` } };
+        }
 		return { data: null, error: error as any };
 	}
 };

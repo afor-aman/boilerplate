@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { signIn } from "@/utils/authHelperClient";
+import { useRouter } from "next/navigation";
 
 export function LoginForm({
   className,
@@ -17,7 +18,7 @@ export function LoginForm({
   const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
-
+  const router = useRouter();
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault(); // Prevent default form submission and page refresh
     setIsLoading(true);
@@ -30,6 +31,7 @@ export function LoginForm({
 
     try {
       const result = await signIn(email, password);
+
       
       if (result?.error) {
         // Handle API error
@@ -42,10 +44,12 @@ export function LoginForm({
       } else if (result?.data) {
         // Handle successful login
         setError("");
+
         toast.success("Welcome back!", {
           id: loadingToastId,
           description: <span className="text-green-500">You have been successfully logged in.</span>,
         });
+        router.push("/dashboard");
         // Handle successful login - you can add redirect logic here
       }
     } catch (err) {

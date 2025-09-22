@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { getSession } from "@/utils/getSession";
+import Logout from "@/components/partials/logout";
 
 
 const Dashboard = () => {
@@ -32,6 +33,7 @@ const Dashboard = () => {
       <h2 className="text-2xl font-bold mb-4">Welcome to the dashboard</h2>
       <p>This is the dashboard page, you can add your content here</p>
       <p>Welcome {JSON.stringify(session)}</p>
+      <Logout />
     </div>
   );
 };
