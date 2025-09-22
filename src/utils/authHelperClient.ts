@@ -30,3 +30,14 @@ export const signIn = async (email: string, password: string) => {
 		return { data: null, error: error as any };
 	}
 };
+
+export const signOut = async () => {
+	try {
+		const { data, error } = await authClient.signOut();
+		console.log(data, error);
+		return { data, error };
+	} catch (error) {
+		console.log(error);
+		return { data: null, error: error as any };
+	}
+};

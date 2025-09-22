@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { signIn } from "@/utils/sign-up";
+import { signIn } from "@/utils/authHelperClient";
 
 export function LoginForm({
   className,
