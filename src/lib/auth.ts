@@ -1,9 +1,11 @@
-import { betterAuth } from "better-auth";
-import { jwt } from "better-auth/plugins";
-import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { db } from "@/db/drizzle";
-import { nextCookies } from "better-auth/next-js";
-import { schema } from "@/db/schema";
+//TODO: Apply rate limit for production
+
+import { betterAuth } from 'better-auth';
+import { jwt } from 'better-auth/plugins';
+import { drizzleAdapter } from 'better-auth/adapters/drizzle';
+import { db } from '@/db/drizzle';
+import { nextCookies } from 'better-auth/next-js';
+import { schema } from '@/db/schema';
 
 export const auth = betterAuth({
     rateLimit: {
@@ -11,31 +13,30 @@ export const auth = betterAuth({
         //Work for all routes except for the ones mentioned below in customRules
         window: 200, // time window in seconds
         max: 1, // max requests in the window
-        storage: "database",
-        modelName: "rateLimit", //optional by default "rateLimit" is used
+        storage: 'database',
+        modelName: 'rateLimit', //optional by default "rateLimit" is used
         customRules: {
             // Skip the rate limit for the get-session route
-            "/get-session": false,
-            
-            "/sign-in/email": {
+            '/get-session': false,
+
+            '/sign-in/email': {
                 //Work for the sign-in/email route only
                 window: 100,
                 max: 1,
             },
-            "/sign-up/email": {
+            '/sign-up/email': {
                 //Work for the sign-up/email route only
                 window: 100,
                 max: 1,
             },
-            
-        }
+        },
     },
-    emailAndPassword: {    
+    emailAndPassword: {
         enabled: true,
-        autoSignIn: false
+        autoSignIn: false,
     },
     database: drizzleAdapter(db, {
-        provider: "pg",
+        provider: 'pg',
         schema: schema,
     }),
     plugins: [jwt(), nextCookies()],
