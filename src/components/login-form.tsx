@@ -1,6 +1,8 @@
 'use client'
 
 import { useState } from "react";
+import Link from "next/link";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,11 +23,38 @@ export function LoginForm({
     setIsLoading(true);
     setError("");
 
+    // Show loading toast
+    const loadingToastId = toast.loading("Signing you in...", {
+      description: <span className="text-gray-500">Please wait while we verify your credentials.</span>,
+    });
+
     try {
-      await signIn(email, password);
-      // Handle successful login - you can add redirect logic here
+      const result = await signIn(email, password);
+      
+      if (result?.error) {
+        // Handle API error
+        const errorMessage = result.error?.message || "Login failed. Please check your credentials.";
+        setError(errorMessage);
+        toast.error("Login Failed", {
+          id: loadingToastId,
+          description: <span className="text-red-500">{errorMessage}</span>,
+        });
+      } else if (result?.data) {
+        // Handle successful login
+        setError("");
+        toast.success("Welcome back!", {
+          id: loadingToastId,
+          description: <span className="text-green-500">You have been successfully logged in.</span>,
+        });
+        // Handle successful login - you can add redirect logic here
+      }
     } catch (err) {
-      setError("Login failed. Please check your credentials.");
+      const errorMessage = "Login failed. Please check your credentials.";
+      setError(errorMessage);
+      toast.error("Login Failed", {
+        id: loadingToastId,
+        description: <span className="text-red-500">{errorMessage}</span>,
+      });
       console.error("Login error:", err);
     } finally {
       setIsLoading(false);
@@ -41,11 +70,6 @@ export function LoginForm({
         </p>
       </div>
       <div className="grid gap-6">
-        {error && (
-          <div className="text-red-500 text-sm text-center">
-            {error}
-          </div>
-        )}
         <div className="grid gap-3">
           <Label htmlFor="email">Email</Label>
           <Input 
@@ -95,9 +119,9 @@ export function LoginForm({
       </div>
       <div className="text-center text-sm">
         Don&apos;t have an account?{" "}
-        <a href="#" className="underline underline-offset-4">
+        <Link href="/signup" className="underline underline-offset-4">
           Sign up
-        </a>
+        </Link>
       </div>
     </form>
   );
