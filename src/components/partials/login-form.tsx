@@ -49,7 +49,7 @@ export function LoginForm({
           id: loadingToastId,
           description: <span className="text-green-500">You have been successfully logged in.</span>,
         });
-        router.push("/dashboard");
+        // router.push("/dashboard");
         // Handle successful login - you can add redirect logic here
       }
     } catch (err) {

@@ -8,17 +8,22 @@ import { schema } from "@/db/schema";
 export const auth = betterAuth({
     rateLimit: {
         enabled: true,
-        window: 100, // time window in seconds
+        //Work for all routes except for the ones mentioned below in customRules
+        window: 200, // time window in seconds
         max: 1, // max requests in the window
         storage: "database",
         modelName: "rateLimit", //optional by default "rateLimit" is used
         customRules: {
+            // Skip the rate limit for the get-session route
             "/get-session": false,
+            
             "/sign-in/email": {
+                //Work for the sign-in/email route only
                 window: 100,
                 max: 1,
             },
             "/sign-up/email": {
+                //Work for the sign-up/email route only
                 window: 100,
                 max: 1,
             },

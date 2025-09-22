@@ -7,6 +7,7 @@ export const signUp = async (email: string, password: string, name: string, imag
 			email,
 			password,
 			name,
+            callbackURL: "/login",
 		});
 		console.log(data, error);
 		return { data, error };
@@ -16,7 +17,7 @@ export const signUp = async (email: string, password: string, name: string, imag
 	}
 };
 
-export const signIn = async (email: string, password: string) => {
+export const signIn = async (email: string, password: string, rememberMe: boolean = true) => {
 	try {
 		const { data, error } = await authClient.signIn.email({fetchOptions: {
             onError: async (context) => {
@@ -32,6 +33,8 @@ export const signIn = async (email: string, password: string) => {
         },
 			email,
 			password,
+            rememberMe,
+            callbackURL: "/dashboard",
 		});
 		return { data, error };
 	} catch (error: any) {
