@@ -24,7 +24,7 @@ const eslintConfig = [
       sourceType: "module",
     },
     rules: {
-      "no-console": ["error", { allow: ["warn", "error"] }],
+      "no-console": ["error", { allow: ["warn", "error", "log"] }],
     },
   },
 ];
