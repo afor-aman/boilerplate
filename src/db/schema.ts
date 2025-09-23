@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, boolean, integer, bigint, index } from 'drizzle-orm/pg-core';
+import { pgTable, text, timestamp, boolean, integer, bigint } from 'drizzle-orm/pg-core';
 
 export const user = pgTable('user', {
     id: text('id').primaryKey(),
@@ -89,25 +89,19 @@ export const subscription = pgTable('subscription', {
         .notNull(),
 });
 
-export const onetimepurchase = pgTable(
-    'onetimepurchase',
-    {
-        id: text('id').primaryKey(),
-        userId: text('user_id')
-            .notNull()
-            .references(() => user.id, { onDelete: 'cascade' }),
-        product: text('product').notNull(),
-        providerCustomerId: text('provider_customer_id').notNull(),
-        createdAt: timestamp('created_at').defaultNow().notNull(),
-        updatedAt: timestamp('updated_at')
-            .defaultNow()
-            .$onUpdate(() => /* @__PURE__ */ new Date())
-            .notNull(),
-    },
-    (table) => ({
-        userIdx: index('onetimepurchase_user_idx').on(table.userId),
-    })
-);
+export const onetimepurchase = pgTable('onetimepurchase', {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+        .notNull()
+        .references(() => user.id, { onDelete: 'cascade' }),
+    product: text('product').notNull(),
+    providerCustomerId: text('provider_customer_id').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+        .defaultNow()
+        .$onUpdate(() => /* @__PURE__ */ new Date())
+        .notNull(),
+});
 
 export const schema = {
     user,
