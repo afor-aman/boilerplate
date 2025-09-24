@@ -1,15 +1,19 @@
-//TODO: Check if user is subscribed or not
-//TODO: Implement handling of onetime payments
-//TODO: Final checks
-
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyWebhookSignature } from '@/lib/webhook-verifier';
 import { db } from '@/db/drizzle';
 import { user, subscription, payment } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 
-const WEBHOOK_SECRET = process.env.CREEM_WEBHOOK_SECRET!;
-const SIGNATURE_HEADER = process.env.CREEM_SIGNATURE_HEADER!;
+// Validate required environment variables
+if (!process.env.CREEM_WEBHOOK_SECRET) {
+    throw new Error('CREEM_WEBHOOK_SECRET environment variable is required');
+}
+if (!process.env.CREEM_SIGNATURE_HEADER) {
+    throw new Error('CREEM_SIGNATURE_HEADER environment variable is required');
+}
+
+const WEBHOOK_SECRET = process.env.CREEM_WEBHOOK_SECRET;
+const SIGNATURE_HEADER = process.env.CREEM_SIGNATURE_HEADER;
 
 export async function POST(req: NextRequest) {
     console.log('Received webhook request');
@@ -276,26 +280,36 @@ async function handleSubscriptionPaid(subscriptionObject: any) {
 
             // Create payment record if transaction details available
             if (last_transaction) {
-                await db.insert(payment).values({
-                    id: `pay_${last_transaction.id}`,
-                    userId: foundUser.id,
-                    subscriptionId: subscriptionId,
-                    transactionId: last_transaction.id,
-                    orderId: last_transaction.order || null,
-                    amount: last_transaction.amount || 0,
-                    currency: last_transaction.currency || 'USD',
-                    status: last_transaction.status || 'paid',
-                    description: last_transaction.description || 'Subscription payment',
-                    providerCustomerId: customerId,
-                    billingPeriodStart: subscriptionObject.current_period_start_date
-                        ? new Date(subscriptionObject.current_period_start_date)
-                        : undefined,
-                    billingPeriodEnd: subscriptionObject.current_period_end_date
-                        ? new Date(subscriptionObject.current_period_end_date)
-                        : undefined,
-                    paymentDate: new Date(),
-                });
-                console.log('Created payment record:', last_transaction.id);
+                // Check if payment already exists to prevent duplicates
+                const existingPayment = await db
+                    .select()
+                    .from(payment)
+                    .where(eq(payment.transactionId, last_transaction.id));
+
+                if (existingPayment.length === 0) {
+                    await db.insert(payment).values({
+                        id: `pay_${last_transaction.id}`,
+                        userId: foundUser.id,
+                        subscriptionId: subscriptionId,
+                        transactionId: last_transaction.id,
+                        orderId: last_transaction.order || null,
+                        amount: last_transaction.amount || 0,
+                        currency: last_transaction.currency || 'USD',
+                        status: last_transaction.status || 'paid',
+                        description: last_transaction.description || 'Subscription payment',
+                        providerCustomerId: customerId,
+                        billingPeriodStart: subscriptionObject.current_period_start_date
+                            ? new Date(subscriptionObject.current_period_start_date)
+                            : undefined,
+                        billingPeriodEnd: subscriptionObject.current_period_end_date
+                            ? new Date(subscriptionObject.current_period_end_date)
+                            : undefined,
+                        paymentDate: new Date(),
+                    });
+                    console.log('Created payment record:', last_transaction.id);
+                } else {
+                    console.log('Payment already exists, skipping creation:', last_transaction.id);
+                }
             }
         } else {
             console.log('Subscription not found for payment update:', subscriptionId);
