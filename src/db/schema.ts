@@ -143,6 +143,45 @@ export const webhookEvent = pgTable('webhook_event', {
     createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const userCredits = pgTable('user_credits', {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+        .notNull()
+        .references(() => user.id, { onDelete: 'cascade' }),
+    totalCredits: integer('total_credits').notNull().default(0),
+    usedCredits: integer('used_credits').notNull().default(0),
+    availableCredits: integer('available_credits').notNull().default(0),
+    subscriptionCredits: integer('subscription_credits').notNull().default(0), // Monthly allocation
+    bonusCredits: integer('bonus_credits').notNull().default(0), // One-time purchases
+    lastResetDate: timestamp('last_reset_date'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+        .defaultNow()
+        .$onUpdate(() => /* @__PURE__ */ new Date())
+        .notNull(),
+});
+
+export const creditUsage = pgTable('credit_usage', {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+        .notNull()
+        .references(() => user.id, { onDelete: 'cascade' }),
+    action: text('action').notNull(), // 'api_call', 'image_generation', etc.
+    creditsUsed: integer('credits_used').notNull(),
+    description: text('description'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const subscriptionPlans = pgTable('subscription_plans', {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(), // 'starter', 'pro', 'ultimate'
+    monthlyCredits: integer('monthly_credits').notNull(),
+    price: integer('price').notNull(), // in cents
+    features: text('features'), // JSON string of features
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 export const schema = {
     user,
     session,
@@ -154,4 +193,7 @@ export const schema = {
     onetimepurchase,
     payment,
     webhookEvent,
+    userCredits,
+    creditUsage,
+    subscriptionPlans,
 };

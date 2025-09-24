@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyWebhookSignature } from '@/lib/webhook-verifier';
 import { db } from '@/db/drizzle';
-import { user, subscription, payment, webhookEvent } from '@/db/schema';
+import { user, subscription, payment, webhookEvent, onetimepurchase } from '@/db/schema';
 import { eq } from 'drizzle-orm';
+import { CreditService, ONE_TIME_CREDIT_AMOUNT } from '@/lib/credit-service';
 
 // Validate required environment variables
 if (!process.env.CREEM_WEBHOOK_SECRET) {
@@ -101,37 +102,58 @@ async function handleCheckoutCompleted(checkoutObject: any) {
         const { user: foundUser, response: userErrorResponse } = await findUserByEmail(email);
         if (userErrorResponse) return userErrorResponse;
 
-        // Only process if payment was successful and it's a subscription
-        if (status === 'paid' && billing_type === 'recurring' && subscriptionData) {
-            console.log('Processing paid subscription order:', {
-                orderId,
-                subscriptionId: subscriptionData.id,
-            });
-
-            // Check if subscription already exists
-            const existingSubscriptions = await db
-                .select()
-                .from(subscription)
-                .where(eq(subscription.id, subscriptionData.id));
-
-            if (existingSubscriptions.length === 0) {
-                // Create subscription record
-                await db.insert(subscription).values({
-                    id: subscriptionData.id,
-                    userId: foundUser.id,
-                    product: productName || 'default',
-                    providerCustomerId: customerId,
-                    status: subscriptionData.status || 'active',
-                    currentPeriodStart: subscriptionData.current_period_start_date
-                        ? new Date(subscriptionData.current_period_start_date)
-                        : undefined,
-                    currentPeriodEnd: subscriptionData.current_period_end_date
-                        ? new Date(subscriptionData.current_period_end_date)
-                        : undefined,
+        // Process payment based on billing type
+        if (status === 'paid') {
+            if (billing_type === 'recurring' && subscriptionData) {
+                // Handle subscription payment
+                console.log('Processing paid subscription order:', {
+                    orderId,
+                    subscriptionId: subscriptionData.id,
                 });
-                console.log('Created subscription record from checkout:', subscriptionData.id);
-            } else {
-                console.log('Subscription already exists, skipping creation:', subscriptionData.id);
+
+                // Check if subscription already exists
+                const existingSubscriptions = await db
+                    .select()
+                    .from(subscription)
+                    .where(eq(subscription.id, subscriptionData.id));
+
+                if (existingSubscriptions.length === 0) {
+                    // Create subscription record
+                    await db.insert(subscription).values({
+                        id: subscriptionData.id,
+                        userId: foundUser.id,
+                        product: productName || 'default',
+                        providerCustomerId: customerId,
+                        status: subscriptionData.status || 'active',
+                        currentPeriodStart: subscriptionData.current_period_start_date
+                            ? new Date(subscriptionData.current_period_start_date)
+                            : undefined,
+                        currentPeriodEnd: subscriptionData.current_period_end_date
+                            ? new Date(subscriptionData.current_period_end_date)
+                            : undefined,
+                    });
+                    console.log('Created subscription record from checkout:', subscriptionData.id);
+                } else {
+                    console.log(
+                        'Subscription already exists, skipping creation:',
+                        subscriptionData.id
+                    );
+                }
+            } else if (billing_type === 'onetime' || order.type === 'onetime') {
+                // Handle one-time payment
+                console.log('Processing one-time payment:', {
+                    orderId,
+                    amount: order.amount,
+                    productName,
+                });
+
+                await handleOneTimePayment({
+                    orderId,
+                    order,
+                    product,
+                    customer,
+                    foundUser,
+                });
             }
         }
 
@@ -217,6 +239,15 @@ async function handleSubscriptionActive(subscriptionObject: any) {
                     : undefined,
             });
         }
+
+        // Initialize credits for the subscription
+        await CreditService.initializeSubscriptionCredits(foundUser.id, productName || 'starter');
+        console.log(
+            'Initialized subscription credits for user:',
+            foundUser.id,
+            'plan:',
+            productName
+        );
 
         return NextResponse.json({ received: true }, { status: 200 });
     } catch (error) {
@@ -396,6 +427,9 @@ async function handleSubscriptionCanceled(subscriptionObject: any) {
                 })
                 .where(eq(subscription.id, subscriptionId));
 
+            // Remove subscription credits but keep bonus credits
+            await CreditService.cancelSubscriptionCredits(foundUser.id);
+
             console.log('Successfully canceled subscription:', {
                 subscriptionId,
                 canceledAt: canceled_at,
@@ -506,6 +540,88 @@ async function handleSubscriptionUpdate(subscriptionObject: any) {
     }
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function handleOneTimePayment(paymentData: any) {
+    console.log('Processing one-time payment:', paymentData);
+    try {
+        const { orderId, order, product, customer, foundUser } = paymentData;
+        const { id: customerId } = customer;
+        const { name: productName } = product || {};
+        const { transaction: transactionId } = order;
+
+        // Use database transaction to ensure atomicity
+        await db.transaction(async (tx) => {
+            // Check if one-time purchase already exists
+            const existingPurchase = await tx
+                .select()
+                .from(onetimepurchase)
+                .where(eq(onetimepurchase.id, `otp_${orderId}`));
+
+            if (existingPurchase.length === 0) {
+                // Create one-time purchase record
+                await tx.insert(onetimepurchase).values({
+                    id: `otp_${orderId}`,
+                    userId: foundUser.id,
+                    product: productName || 'default',
+                    providerCustomerId: customerId,
+                });
+                console.log('Created one-time purchase record:', `otp_${orderId}`);
+            } else {
+                console.log(
+                    'One-time purchase already exists, skipping creation:',
+                    `otp_${orderId}`
+                );
+            }
+
+            // Check if payment record already exists
+            const existingPayment = await tx
+                .select()
+                .from(payment)
+                .where(eq(payment.transactionId, transactionId));
+
+            if (existingPayment.length === 0) {
+                // Create payment record
+                await tx.insert(payment).values({
+                    id: `pay_${orderId}`,
+                    userId: foundUser.id,
+                    subscriptionId: null, // No subscription for one-time payments
+                    transactionId: transactionId,
+                    orderId: orderId,
+                    amount: order.amount_paid || order.amount || 0,
+                    currency: order.currency || 'USD',
+                    status: order.status || 'paid',
+                    paymentMethod: getPaymentMethodFromTransaction({ type: 'onetime' }),
+                    description: `One-time purchase - ${productName}`,
+                    providerCustomerId: customerId,
+                    billingPeriodStart: null, // No billing periods for one-time payments
+                    billingPeriodEnd: null,
+                    paymentDate: order.created_at ? new Date(order.created_at) : new Date(),
+                });
+                console.log('Created payment record for one-time purchase:', {
+                    transactionId,
+                    amount: order.amount_paid || order.amount,
+                    product: productName,
+                });
+            } else {
+                console.log('Payment record already exists, skipping creation:', transactionId);
+            }
+        });
+
+        // Add bonus credits for one-time payment
+        await CreditService.addBonusCredits(
+            foundUser.id,
+            ONE_TIME_CREDIT_AMOUNT,
+            `One-time purchase: ${product.name || 'Credit Pack'}`
+        );
+        console.log(`Added ${ONE_TIME_CREDIT_AMOUNT} bonus credits to user:`, foundUser.id);
+
+        return NextResponse.json({ received: true }, { status: 200 });
+    } catch (error) {
+        console.error('Error handling one-time payment:', error);
+        return NextResponse.json({ error: 'Failed to process one-time payment' }, { status: 500 });
+    }
+}
+
 // ============================================================================
 // HELPER FUNCTIONS
 // ============================================================================
@@ -594,6 +710,8 @@ function getPaymentMethodFromTransaction(transaction: any): string | null {
                 return 'bank_transfer';
             case 'paypal':
                 return 'paypal';
+            case 'onetime':
+                return 'card'; // Most one-time payments are by card
             default:
                 return transaction.type;
         }
