@@ -1,11 +1,15 @@
+//TODO: Check if user is subscribed or not
+//TODO: Implement handling of onetime payments
+//TODO: Final checks
+
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyWebhookSignature } from '@/lib/webhook-verifier';
 import { db } from '@/db/drizzle';
-import { user, subscription } from '@/db/schema';
+import { user, subscription, payment } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 
-const WEBHOOK_SECRET = 'whsec_52s4Sz2rI9THpGkoFUZsGc';
-const SIGNATURE_HEADER = 'creem-signature';
+const WEBHOOK_SECRET = process.env.CREEM_WEBHOOK_SECRET!;
+const SIGNATURE_HEADER = process.env.CREEM_SIGNATURE_HEADER!;
 
 export async function POST(req: NextRequest) {
     console.log('Received webhook request');
@@ -109,6 +113,12 @@ async function handleCheckoutCompleted(checkoutObject: any) {
                     product: productName || 'default',
                     providerCustomerId: customerId,
                     status: subscriptionData.status || 'active',
+                    currentPeriodStart: subscriptionData.current_period_start_date
+                        ? new Date(subscriptionData.current_period_start_date)
+                        : undefined,
+                    currentPeriodEnd: subscriptionData.current_period_end_date
+                        ? new Date(subscriptionData.current_period_end_date)
+                        : undefined,
                 });
                 console.log('Created subscription record from checkout:', subscriptionData.id);
             } else {
@@ -173,6 +183,12 @@ async function handleSubscriptionActive(subscriptionObject: any) {
                 .update(subscription)
                 .set({
                     status: subscriptionStatus || 'active',
+                    currentPeriodStart: subscriptionObject.current_period_start_date
+                        ? new Date(subscriptionObject.current_period_start_date)
+                        : undefined,
+                    currentPeriodEnd: subscriptionObject.current_period_end_date
+                        ? new Date(subscriptionObject.current_period_end_date)
+                        : undefined,
                     updatedAt: new Date(),
                 })
                 .where(eq(subscription.id, subscriptionId));
@@ -185,6 +201,12 @@ async function handleSubscriptionActive(subscriptionObject: any) {
                 product: productName || 'default',
                 providerCustomerId: customerId,
                 status: subscriptionStatus || 'active',
+                currentPeriodStart: subscriptionObject.current_period_start_date
+                    ? new Date(subscriptionObject.current_period_start_date)
+                    : undefined,
+                currentPeriodEnd: subscriptionObject.current_period_end_date
+                    ? new Date(subscriptionObject.current_period_end_date)
+                    : undefined,
             });
         }
 
@@ -234,13 +256,47 @@ async function handleSubscriptionPaid(subscriptionObject: any) {
 
         if (existingSubscriptions.length > 0) {
             console.log('Updating subscription payment status:', subscriptionId);
+
+            // Update subscription
             await db
                 .update(subscription)
                 .set({
                     status: 'active', // Ensure status is active after payment
+                    lastPaymentDate: new Date(),
+                    lastTransactionId: last_transaction?.id || null,
+                    currentPeriodStart: subscriptionObject.current_period_start_date
+                        ? new Date(subscriptionObject.current_period_start_date)
+                        : undefined,
+                    currentPeriodEnd: subscriptionObject.current_period_end_date
+                        ? new Date(subscriptionObject.current_period_end_date)
+                        : undefined,
                     updatedAt: new Date(),
                 })
                 .where(eq(subscription.id, subscriptionId));
+
+            // Create payment record if transaction details available
+            if (last_transaction) {
+                await db.insert(payment).values({
+                    id: `pay_${last_transaction.id}`,
+                    userId: foundUser.id,
+                    subscriptionId: subscriptionId,
+                    transactionId: last_transaction.id,
+                    orderId: last_transaction.order || null,
+                    amount: last_transaction.amount || 0,
+                    currency: last_transaction.currency || 'USD',
+                    status: last_transaction.status || 'paid',
+                    description: last_transaction.description || 'Subscription payment',
+                    providerCustomerId: customerId,
+                    billingPeriodStart: subscriptionObject.current_period_start_date
+                        ? new Date(subscriptionObject.current_period_start_date)
+                        : undefined,
+                    billingPeriodEnd: subscriptionObject.current_period_end_date
+                        ? new Date(subscriptionObject.current_period_end_date)
+                        : undefined,
+                    paymentDate: new Date(),
+                });
+                console.log('Created payment record:', last_transaction.id);
+            }
         } else {
             console.log('Subscription not found for payment update:', subscriptionId);
             // This shouldn't happen if subscription.active was processed first
@@ -306,6 +362,7 @@ async function handleSubscriptionCanceled(subscriptionObject: any) {
                 .update(subscription)
                 .set({
                     status: 'canceled',
+                    canceledAt: canceled_at ? new Date(canceled_at) : new Date(),
                     updatedAt: new Date(),
                 })
                 .where(eq(subscription.id, subscriptionId));
@@ -381,6 +438,12 @@ async function handleSubscriptionUpdate(subscriptionObject: any) {
                 .set({
                     status: subscriptionStatus || 'active',
                     product: productName || existingSubscriptions[0].product,
+                    currentPeriodStart: subscriptionObject.current_period_start_date
+                        ? new Date(subscriptionObject.current_period_start_date)
+                        : undefined,
+                    currentPeriodEnd: subscriptionObject.current_period_end_date
+                        ? new Date(subscriptionObject.current_period_end_date)
+                        : undefined,
                     updatedAt: new Date(),
                 })
                 .where(eq(subscription.id, subscriptionId));
@@ -400,6 +463,12 @@ async function handleSubscriptionUpdate(subscriptionObject: any) {
                 product: productName || 'default',
                 providerCustomerId: customerId,
                 status: subscriptionStatus || 'active',
+                currentPeriodStart: subscriptionObject.current_period_start_date
+                    ? new Date(subscriptionObject.current_period_start_date)
+                    : undefined,
+                currentPeriodEnd: subscriptionObject.current_period_end_date
+                    ? new Date(subscriptionObject.current_period_end_date)
+                    : undefined,
             });
 
             console.log('Created new subscription during update:', subscriptionId);
@@ -414,3 +483,27 @@ async function handleSubscriptionUpdate(subscriptionObject: any) {
         );
     }
 }
+
+// Helper function to check if a subscription might have payment issues
+// function checkSubscriptionHealth(subscriptionData: any) {
+//     const now = new Date();
+//     const periodEnd = subscriptionData.currentPeriodEnd ? new Date(subscriptionData.currentPeriodEnd) : null;
+//     const lastPayment = subscriptionData.lastPaymentDate ? new Date(subscriptionData.lastPaymentDate) : null;
+
+//     // Check if subscription is past due (current period ended but no recent payment)
+//     if (periodEnd && periodEnd < now) {
+//         const daysSincePeriodEnd = Math.floor((now.getTime() - periodEnd.getTime()) / (1000 * 60 * 60 * 24));
+
+//         if (daysSincePeriodEnd > 7) { // Grace period of 7 days
+//             console.warn('Subscription may have payment issues:', {
+//                 subscriptionId: subscriptionData.id,
+//                 daysPastDue: daysSincePeriodEnd,
+//                 lastPayment: lastPayment?.toISOString(),
+//                 periodEnd: periodEnd.toISOString()
+//             });
+//             return 'potentially_failed';
+//         }
+//     }
+
+//     return 'healthy';
+// }

@@ -82,6 +82,11 @@ export const subscription = pgTable('subscription', {
     product: text('product').notNull(),
     providerCustomerId: text('provider_customer_id').notNull(),
     status: text('status').notNull(),
+    currentPeriodStart: timestamp('current_period_start'),
+    currentPeriodEnd: timestamp('current_period_end'),
+    lastPaymentDate: timestamp('last_payment_date'),
+    lastTransactionId: text('last_transaction_id'),
+    canceledAt: timestamp('canceled_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
         .defaultNow()
@@ -103,6 +108,32 @@ export const onetimepurchase = pgTable('onetimepurchase', {
         .notNull(),
 });
 
+export const payment = pgTable('payment', {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+        .notNull()
+        .references(() => user.id, { onDelete: 'cascade' }),
+    subscriptionId: text('subscription_id').references(() => subscription.id, {
+        onDelete: 'set null',
+    }),
+    transactionId: text('transaction_id').notNull().unique(),
+    orderId: text('order_id'),
+    amount: integer('amount').notNull(), // Amount in cents
+    currency: text('currency').notNull().default('USD'),
+    status: text('status').notNull(), // 'paid', 'pending', 'failed', 'refunded'
+    paymentMethod: text('payment_method'), // 'card', 'bank_transfer', etc.
+    providerCustomerId: text('provider_customer_id').notNull(),
+    description: text('description'),
+    billingPeriodStart: timestamp('billing_period_start'),
+    billingPeriodEnd: timestamp('billing_period_end'),
+    paymentDate: timestamp('payment_date').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+        .defaultNow()
+        .$onUpdate(() => /* @__PURE__ */ new Date())
+        .notNull(),
+});
+
 export const schema = {
     user,
     session,
@@ -112,4 +143,5 @@ export const schema = {
     rateLimit,
     subscription,
     onetimepurchase,
+    payment,
 };
