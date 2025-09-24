@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyWebhookSignature } from '@/lib/webhook-verifier';
 import { db } from '@/db/drizzle';
-import { user, subscription, payment } from '@/db/schema';
+import { user, subscription, payment, webhookEvent } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 
 // Validate required environment variables
@@ -43,6 +43,18 @@ export async function POST(req: NextRequest) {
         // Extract payment details
         const { id: eventId, eventType, object } = webhookData;
         console.log('Processing webhook event:', { eventId, eventType });
+
+        // Check if this event has already been processed (idempotency)
+        if (await isEventAlreadyProcessed(eventId)) {
+            console.log('Event already processed, returning success:', eventId);
+            return NextResponse.json(
+                { received: true, status: 'already_processed' },
+                { status: 200 }
+            );
+        }
+
+        // Mark event as being processed
+        await markEventAsProcessed(eventId, eventType);
 
         // Handle different event types
         if (eventType === 'subscription.active') {
@@ -86,15 +98,8 @@ async function handleCheckoutCompleted(checkoutObject: any) {
         }
 
         // Find user by email
-        const users = await db.select().from(user).where(eq(user.email, email));
-
-        if (users.length === 0) {
-            console.log('User not found for email:', email);
-            return NextResponse.json({ error: 'User not found' }, { status: 404 });
-        }
-
-        const foundUser = users[0];
-        console.log('Found user:', foundUser.id);
+        const { user: foundUser, response: userErrorResponse } = await findUserByEmail(email);
+        if (userErrorResponse) return userErrorResponse;
 
         // Only process if payment was successful and it's a subscription
         if (status === 'paid' && billing_type === 'recurring' && subscriptionData) {
@@ -164,15 +169,8 @@ async function handleSubscriptionActive(subscriptionObject: any) {
         }
 
         // Find user by email
-        const users = await db.select().from(user).where(eq(user.email, email));
-
-        if (users.length === 0) {
-            console.log('User not found for email:', email);
-            return NextResponse.json({ error: 'User not found' }, { status: 404 });
-        }
-
-        const foundUser = users[0];
-        console.log('Found user:', foundUser.id);
+        const { user: foundUser, response: userErrorResponse } = await findUserByEmail(email);
+        if (userErrorResponse) return userErrorResponse;
 
         // Check if subscription already exists
         const existingSubscriptions = await db
@@ -211,6 +209,12 @@ async function handleSubscriptionActive(subscriptionObject: any) {
                 currentPeriodEnd: subscriptionObject.current_period_end_date
                     ? new Date(subscriptionObject.current_period_end_date)
                     : undefined,
+                trialStart: subscriptionObject.trial_start_date
+                    ? new Date(subscriptionObject.trial_start_date)
+                    : undefined,
+                trialEnd: subscriptionObject.trial_end_date
+                    ? new Date(subscriptionObject.trial_end_date)
+                    : undefined,
             });
         }
 
@@ -242,15 +246,8 @@ async function handleSubscriptionPaid(subscriptionObject: any) {
         }
 
         // Find user by email
-        const users = await db.select().from(user).where(eq(user.email, email));
-
-        if (users.length === 0) {
-            console.log('User not found for email:', email);
-            return NextResponse.json({ error: 'User not found' }, { status: 404 });
-        }
-
-        const foundUser = users[0];
-        console.log('Found user for paid subscription:', foundUser.id);
+        const { user: foundUser, response: userErrorResponse } = await findUserByEmail(email);
+        if (userErrorResponse) return userErrorResponse;
 
         // Update subscription status to reflect payment
         const existingSubscriptions = await db
@@ -261,56 +258,70 @@ async function handleSubscriptionPaid(subscriptionObject: any) {
         if (existingSubscriptions.length > 0) {
             console.log('Updating subscription payment status:', subscriptionId);
 
-            // Update subscription
-            await db
-                .update(subscription)
-                .set({
-                    status: 'active', // Ensure status is active after payment
-                    lastPaymentDate: new Date(),
-                    lastTransactionId: last_transaction?.id || null,
-                    currentPeriodStart: subscriptionObject.current_period_start_date
-                        ? new Date(subscriptionObject.current_period_start_date)
-                        : undefined,
-                    currentPeriodEnd: subscriptionObject.current_period_end_date
-                        ? new Date(subscriptionObject.current_period_end_date)
-                        : undefined,
-                    updatedAt: new Date(),
-                })
-                .where(eq(subscription.id, subscriptionId));
-
-            // Create payment record if transaction details available
-            if (last_transaction) {
-                // Check if payment already exists to prevent duplicates
-                const existingPayment = await db
-                    .select()
-                    .from(payment)
-                    .where(eq(payment.transactionId, last_transaction.id));
-
-                if (existingPayment.length === 0) {
-                    await db.insert(payment).values({
-                        id: `pay_${last_transaction.id}`,
-                        userId: foundUser.id,
-                        subscriptionId: subscriptionId,
-                        transactionId: last_transaction.id,
-                        orderId: last_transaction.order || null,
-                        amount: last_transaction.amount || 0,
-                        currency: last_transaction.currency || 'USD',
-                        status: last_transaction.status || 'paid',
-                        description: last_transaction.description || 'Subscription payment',
-                        providerCustomerId: customerId,
-                        billingPeriodStart: subscriptionObject.current_period_start_date
+            // Wrap subscription update and payment creation in a transaction
+            await db.transaction(async (tx) => {
+                // Update subscription
+                await tx
+                    .update(subscription)
+                    .set({
+                        status: 'active', // Ensure status is active after payment
+                        lastPaymentDate: new Date(),
+                        lastTransactionId: last_transaction?.id || null,
+                        currentPeriodStart: subscriptionObject.current_period_start_date
                             ? new Date(subscriptionObject.current_period_start_date)
                             : undefined,
-                        billingPeriodEnd: subscriptionObject.current_period_end_date
+                        currentPeriodEnd: subscriptionObject.current_period_end_date
                             ? new Date(subscriptionObject.current_period_end_date)
                             : undefined,
-                        paymentDate: new Date(),
-                    });
-                    console.log('Created payment record:', last_transaction.id);
-                } else {
-                    console.log('Payment already exists, skipping creation:', last_transaction.id);
+                        updatedAt: new Date(),
+                    })
+                    .where(eq(subscription.id, subscriptionId));
+
+                // Create payment record if transaction details available
+                if (last_transaction) {
+                    // Check if payment already exists to prevent duplicates
+                    const existingPayment = await tx
+                        .select()
+                        .from(payment)
+                        .where(eq(payment.transactionId, last_transaction.id));
+
+                    if (existingPayment.length === 0) {
+                        await tx.insert(payment).values({
+                            id: `pay_${last_transaction.id}`,
+                            userId: foundUser.id,
+                            subscriptionId: subscriptionId,
+                            transactionId: last_transaction.id,
+                            orderId: last_transaction.order || null,
+                            amount: last_transaction.amount_paid || last_transaction.amount || 0,
+                            currency: last_transaction.currency || 'USD',
+                            status: last_transaction.status || 'paid',
+                            paymentMethod: getPaymentMethodFromTransaction(last_transaction),
+                            description: last_transaction.description || 'Subscription payment',
+                            providerCustomerId: customerId,
+                            billingPeriodStart: subscriptionObject.current_period_start_date
+                                ? new Date(subscriptionObject.current_period_start_date)
+                                : undefined,
+                            billingPeriodEnd: subscriptionObject.current_period_end_date
+                                ? new Date(subscriptionObject.current_period_end_date)
+                                : undefined,
+                            paymentDate: last_transaction.created_at
+                                ? new Date(last_transaction.created_at)
+                                : new Date(),
+                        });
+                        console.log('Created payment record:', {
+                            transactionId: last_transaction.id,
+                            amount: last_transaction.amount_paid || last_transaction.amount,
+                            status: last_transaction.status,
+                            type: last_transaction.type,
+                        });
+                    } else {
+                        console.log(
+                            'Payment already exists, skipping creation:',
+                            last_transaction.id
+                        );
+                    }
                 }
-            }
+            });
         } else {
             console.log('Subscription not found for payment update:', subscriptionId);
             // This shouldn't happen if subscription.active was processed first
@@ -325,6 +336,17 @@ async function handleSubscriptionPaid(subscriptionObject: any) {
             transactionId: last_transaction?.id,
             amount: last_transaction?.amount,
         });
+
+        // Check subscription health after payment processing
+        const healthStatus = checkSubscriptionHealth({
+            id: subscriptionId,
+            currentPeriodEnd: subscriptionObject.current_period_end_date,
+            lastPaymentDate: new Date(),
+        });
+
+        if (healthStatus !== 'healthy') {
+            console.warn('Subscription health issue detected:', { subscriptionId, healthStatus });
+        }
 
         return NextResponse.json({ received: true }, { status: 200 });
     } catch (error) {
@@ -354,15 +376,8 @@ async function handleSubscriptionCanceled(subscriptionObject: any) {
         }
 
         // Find user by email
-        const users = await db.select().from(user).where(eq(user.email, email));
-
-        if (users.length === 0) {
-            console.log('User not found for email:', email);
-            return NextResponse.json({ error: 'User not found' }, { status: 404 });
-        }
-
-        const foundUser = users[0];
-        console.log('Found user for canceled subscription:', foundUser.id);
+        const { user: foundUser, response: userErrorResponse } = await findUserByEmail(email);
+        if (userErrorResponse) return userErrorResponse;
 
         // Update subscription to canceled status
         const existingSubscriptions = await db
@@ -429,15 +444,8 @@ async function handleSubscriptionUpdate(subscriptionObject: any) {
         }
 
         // Find user by email
-        const users = await db.select().from(user).where(eq(user.email, email));
-
-        if (users.length === 0) {
-            console.log('User not found for email:', email);
-            return NextResponse.json({ error: 'User not found' }, { status: 404 });
-        }
-
-        const foundUser = users[0];
-        console.log('Found user for subscription update:', foundUser.id);
+        const { user: foundUser, response: userErrorResponse } = await findUserByEmail(email);
+        if (userErrorResponse) return userErrorResponse;
 
         // Update subscription
         const existingSubscriptions = await db
@@ -498,26 +506,178 @@ async function handleSubscriptionUpdate(subscriptionObject: any) {
     }
 }
 
-// Helper function to check if a subscription might have payment issues
-// function checkSubscriptionHealth(subscriptionData: any) {
-//     const now = new Date();
-//     const periodEnd = subscriptionData.currentPeriodEnd ? new Date(subscriptionData.currentPeriodEnd) : null;
-//     const lastPayment = subscriptionData.lastPaymentDate ? new Date(subscriptionData.lastPaymentDate) : null;
+// ============================================================================
+// HELPER FUNCTIONS
+// ============================================================================
 
-//     // Check if subscription is past due (current period ended but no recent payment)
-//     if (periodEnd && periodEnd < now) {
-//         const daysSincePeriodEnd = Math.floor((now.getTime() - periodEnd.getTime()) / (1000 * 60 * 60 * 24));
+/**
+ * Finds a user by email and returns user data or error response
+ * Used across all webhook handlers to reduce code duplication
+ */
+async function findUserByEmail(email: string) {
+    try {
+        const users = await db.select().from(user).where(eq(user.email, email));
 
-//         if (daysSincePeriodEnd > 7) { // Grace period of 7 days
-//             console.warn('Subscription may have payment issues:', {
-//                 subscriptionId: subscriptionData.id,
-//                 daysPastDue: daysSincePeriodEnd,
-//                 lastPayment: lastPayment?.toISOString(),
-//                 periodEnd: periodEnd.toISOString()
-//             });
-//             return 'potentially_failed';
-//         }
-//     }
+        if (users.length === 0) {
+            console.log('User not found for email:', email);
+            return {
+                user: null,
+                response: NextResponse.json({ error: 'User not found' }, { status: 404 }),
+            };
+        }
 
-//     return 'healthy';
-// }
+        console.log('Found user:', users[0].id);
+        return { user: users[0], response: null };
+    } catch (error) {
+        console.error('Error finding user by email:', error);
+        return {
+            user: null,
+            response: NextResponse.json({ error: 'Database error' }, { status: 500 }),
+        };
+    }
+}
+
+// ============================================================================
+// WEBHOOK IDEMPOTENCY FUNCTIONS
+// ============================================================================
+
+/**
+ * Checks if a webhook event has already been processed
+ * Prevents duplicate processing of webhook events
+ */
+async function isEventAlreadyProcessed(eventId: string): Promise<boolean> {
+    try {
+        const existingEvent = await db
+            .select()
+            .from(webhookEvent)
+            .where(eq(webhookEvent.id, eventId));
+
+        return existingEvent.length > 0;
+    } catch (error) {
+        console.error('Error checking event processing status:', error);
+        return false; // Allow processing if check fails
+    }
+}
+
+/**
+ * Marks a webhook event as processed
+ * Creates audit trail of processed events
+ */
+async function markEventAsProcessed(eventId: string, eventType: string): Promise<void> {
+    try {
+        await db.insert(webhookEvent).values({
+            id: eventId,
+            eventType: eventType,
+        });
+    } catch (error) {
+        console.error('Error marking event as processed:', error);
+        // Don't throw error - allow webhook processing to continue
+    }
+}
+
+// ============================================================================
+// PAYMENT PROCESSING FUNCTIONS
+// ============================================================================
+
+/**
+ * Extracts payment method from transaction data
+ * Maps transaction types to standardized payment methods
+ */
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function getPaymentMethodFromTransaction(transaction: any): string | null {
+    if (transaction.type) {
+        switch (transaction.type.toLowerCase()) {
+            case 'invoice':
+                return 'card'; // Most invoices are paid by card
+            case 'bank_transfer':
+                return 'bank_transfer';
+            case 'paypal':
+                return 'paypal';
+            default:
+                return transaction.type;
+        }
+    }
+
+    // Check for other payment method indicators
+    if (transaction.payment_method_type) {
+        return transaction.payment_method_type;
+    }
+
+    return null;
+}
+
+// ============================================================================
+// SUBSCRIPTION HEALTH MONITORING
+// ============================================================================
+
+/**
+ * Analyzes subscription health and identifies potential issues
+ * Returns status: 'healthy', 'trial_active', 'trial_ending_soon',
+ * 'trial_expired_no_payment', 'in_grace_period', 'past_due'
+ */
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function checkSubscriptionHealth(subscriptionData: any): string {
+    const now = new Date();
+    const periodEnd = subscriptionData.currentPeriodEnd
+        ? new Date(subscriptionData.currentPeriodEnd)
+        : null;
+    const lastPayment = subscriptionData.lastPaymentDate
+        ? new Date(subscriptionData.lastPaymentDate)
+        : null;
+    const trialEnd = subscriptionData.trialEnd ? new Date(subscriptionData.trialEnd) : null;
+
+    // Check trial period status
+    if (trialEnd && trialEnd > now) {
+        const daysRemainingInTrial = Math.floor(
+            (trialEnd.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
+        );
+
+        if (daysRemainingInTrial <= 3) {
+            console.info('Trial ending soon:', {
+                subscriptionId: subscriptionData.id,
+                daysRemaining: daysRemainingInTrial,
+                trialEnd: trialEnd.toISOString(),
+            });
+            return 'trial_ending_soon';
+        }
+
+        return 'trial_active';
+    }
+
+    // Check if trial expired without payment
+    if (trialEnd && trialEnd < now && !lastPayment) {
+        console.warn('Trial ended without payment:', {
+            subscriptionId: subscriptionData.id,
+            trialEnd: trialEnd.toISOString(),
+        });
+        return 'trial_expired_no_payment';
+    }
+
+    // Check payment status for active subscriptions
+    if (periodEnd && periodEnd < now) {
+        const daysSincePeriodEnd = Math.floor(
+            (now.getTime() - periodEnd.getTime()) / (1000 * 60 * 60 * 24)
+        );
+
+        if (daysSincePeriodEnd > 7) {
+            // Grace period exceeded
+            console.warn('Subscription past due:', {
+                subscriptionId: subscriptionData.id,
+                daysPastDue: daysSincePeriodEnd,
+                lastPayment: lastPayment?.toISOString(),
+                periodEnd: periodEnd.toISOString(),
+            });
+            return 'past_due';
+        } else if (daysSincePeriodEnd > 0) {
+            console.info('Subscription in grace period:', {
+                subscriptionId: subscriptionData.id,
+                daysInGrace: daysSincePeriodEnd,
+            });
+            return 'in_grace_period';
+        }
+    }
+
+    return 'healthy';
+}

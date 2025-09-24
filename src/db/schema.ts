@@ -81,9 +81,11 @@ export const subscription = pgTable('subscription', {
         .references(() => user.id, { onDelete: 'cascade' }),
     product: text('product').notNull(),
     providerCustomerId: text('provider_customer_id').notNull(),
-    status: text('status').notNull(),
+    status: text('status').notNull(), // 'trialing', 'active', 'past_due', 'canceled', etc.
     currentPeriodStart: timestamp('current_period_start'),
     currentPeriodEnd: timestamp('current_period_end'),
+    trialStart: timestamp('trial_start'),
+    trialEnd: timestamp('trial_end'),
     lastPaymentDate: timestamp('last_payment_date'),
     lastTransactionId: text('last_transaction_id'),
     canceledAt: timestamp('canceled_at'),
@@ -134,6 +136,13 @@ export const payment = pgTable('payment', {
         .notNull(),
 });
 
+export const webhookEvent = pgTable('webhook_event', {
+    id: text('id').primaryKey(),
+    eventType: text('event_type').notNull(),
+    processedAt: timestamp('processed_at').defaultNow().notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 export const schema = {
     user,
     session,
@@ -144,4 +153,5 @@ export const schema = {
     subscription,
     onetimepurchase,
     payment,
+    webhookEvent,
 };
