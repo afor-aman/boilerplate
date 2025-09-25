@@ -131,24 +131,28 @@ export class CreditService {
 
             // Only reset if last reset was more than 1 hour ago (prevents duplicate event processing)
             if (timeSinceLastReset > 60 * 60 * 1000) {
-                // Update existing credits - reset subscription credits, keep bonus credits
-                const newTotal = monthlyCredits + userCreds[0].bonusCredits;
-                const newAvailable = monthlyCredits + userCreds[0].bonusCredits;
+                // For plan upgrades: preserve used credits, update subscription credits, keep bonus credits
+                const currentUsedCredits = userCreds[0].usedCredits;
+                const currentBonusCredits = userCreds[0].bonusCredits;
+
+                // Calculate new totals
+                const newTotal = monthlyCredits + currentBonusCredits;
+                const newAvailable = newTotal - currentUsedCredits;
 
                 await db
                     .update(userCredits)
                     .set({
                         subscriptionCredits: monthlyCredits,
                         totalCredits: newTotal,
-                        availableCredits: newAvailable,
-                        usedCredits: 0, // Reset usage for new period
+                        availableCredits: Math.max(0, newAvailable), // Ensure it's not negative
+                        // Keep usedCredits as is for plan upgrades
                         lastResetDate: new Date(),
                         updatedAt: new Date(),
                     })
                     .where(eq(userCredits.userId, userId));
 
                 console.log(
-                    `Credit reset completed for user ${userId} with ${monthlyCredits} credits`
+                    `Plan upgrade completed for user ${userId}: ${monthlyCredits} subscription + ${currentBonusCredits} bonus = ${newTotal} total (${Math.max(0, newAvailable)} available)`
                 );
             } else {
                 console.log(
@@ -177,6 +181,63 @@ export class CreditService {
             creditsUsed: -monthlyCredits, // Negative for addition
             description: `Monthly credits reset for ${planName} plan`,
         });
+    }
+
+    /**
+     * Handle subscription plan upgrades/downgrades
+     * Preserves bonus credits and used credits, only changes subscription credits
+     */
+    static async upgradeSubscriptionPlan(userId: string, newPlanName: string) {
+        const newMonthlyCredits = CREDIT_PLANS[newPlanName as keyof typeof CREDIT_PLANS];
+
+        if (!newMonthlyCredits) {
+            console.warn(`Unknown subscription plan: ${newPlanName}`);
+            return;
+        }
+
+        const userCreds = await db.select().from(userCredits).where(eq(userCredits.userId, userId));
+
+        if (userCreds[0]) {
+            const currentUsedCredits = userCreds[0].usedCredits;
+            const currentBonusCredits = userCreds[0].bonusCredits;
+            const oldSubscriptionCredits = userCreds[0].subscriptionCredits;
+
+            // Calculate new totals preserving bonus credits and used credits
+            const newTotal = newMonthlyCredits + currentBonusCredits;
+            const newAvailable = newTotal - currentUsedCredits;
+
+            await db
+                .update(userCredits)
+                .set({
+                    subscriptionCredits: newMonthlyCredits,
+                    totalCredits: newTotal,
+                    availableCredits: Math.max(0, newAvailable),
+                    updatedAt: new Date(),
+                })
+                .where(eq(userCredits.userId, userId));
+
+            console.log(`Plan upgraded for user ${userId}:`, {
+                oldPlan: oldSubscriptionCredits,
+                newPlan: newMonthlyCredits,
+                bonusCredits: currentBonusCredits,
+                usedCredits: currentUsedCredits,
+                newTotal: newTotal,
+                newAvailable: Math.max(0, newAvailable),
+            });
+
+            return {
+                success: true,
+                oldSubscriptionCredits,
+                newSubscriptionCredits: newMonthlyCredits,
+                bonusCredits: currentBonusCredits,
+                totalCredits: newTotal,
+                availableCredits: Math.max(0, newAvailable),
+            };
+        } else {
+            // If no credit record exists, create one (shouldn't happen in normal flow)
+            await this.initializeSubscriptionCredits(userId, newPlanName);
+            return { success: true, message: 'Created new credit record for plan upgrade' };
+        }
     }
 
     /**

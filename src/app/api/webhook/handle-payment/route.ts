@@ -609,11 +609,17 @@ async function handleSubscriptionUpdate(subscriptionObject: any) {
 
         if (existingSubscriptions.length > 0) {
             console.log('Updating existing subscription:', subscriptionId);
+            const oldProduct = existingSubscriptions[0].product;
+            const newProduct = productName || oldProduct;
+
+            // Check if the plan has changed (upgrade/downgrade)
+            const planChanged = oldProduct !== newProduct;
+
             await db
                 .update(subscription)
                 .set({
                     status: subscriptionStatus || 'active',
-                    product: productName || existingSubscriptions[0].product,
+                    product: newProduct,
                     currentPeriodStart: subscriptionObject.current_period_start_date
                         ? new Date(subscriptionObject.current_period_start_date)
                         : undefined,
@@ -624,19 +630,29 @@ async function handleSubscriptionUpdate(subscriptionObject: any) {
                 })
                 .where(eq(subscription.id, subscriptionId));
 
+            // If plan changed, update credits appropriately
+            if (planChanged && newProduct) {
+                console.log(`Plan changed from ${oldProduct} to ${newProduct}, updating credits`);
+                await CreditService.upgradeSubscriptionPlan(foundUser.id, newProduct);
+            }
+
             console.log('Successfully updated subscription:', {
                 subscriptionId,
                 newStatus: subscriptionStatus,
-                newProduct: productName,
+                oldProduct,
+                newProduct,
+                planChanged,
                 itemsCount: items?.length || 0,
             });
         } else {
             console.log('Subscription not found for update, creating new one:', subscriptionId);
+            const newProduct = productName || 'default';
+
             // Create new subscription if it doesn't exist
             await db.insert(subscription).values({
                 id: subscriptionId,
                 userId: foundUser.id,
-                product: productName || 'default',
+                product: newProduct,
                 providerCustomerId: customerId,
                 status: subscriptionStatus || 'active',
                 currentPeriodStart: subscriptionObject.current_period_start_date
@@ -647,7 +663,12 @@ async function handleSubscriptionUpdate(subscriptionObject: any) {
                     : undefined,
             });
 
-            console.log('Created new subscription during update:', subscriptionId);
+            // Initialize credits for the new subscription
+            await CreditService.initializeSubscriptionCredits(foundUser.id, newProduct);
+            console.log(
+                'Created new subscription during update and initialized credits:',
+                subscriptionId
+            );
         }
 
         return NextResponse.json({ received: true }, { status: 200 });
