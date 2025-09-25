@@ -12,6 +12,7 @@ import {
     SidebarMenuItem,
     SidebarMenuButton,
 } from '@/components/ui/sidebar';
+import { SidebarCreditStatus } from './sidebar-credit-status';
 
 export function AppSidebar() {
     return (
@@ -20,6 +21,7 @@ export function AppSidebar() {
                 <div className="p-2">
                     <h2 className="text-lg font-semibold">Dashboard</h2>
                 </div>
+                <SidebarCreditStatus />
             </SidebarHeader>
 
             <SidebarContent>
