@@ -247,13 +247,18 @@ export class CreditService {
         const userCreds = await db.select().from(userCredits).where(eq(userCredits.userId, userId));
 
         if (userCreds[0]) {
-            // Keep only bonus credits, remove subscription credits
+            const previousTotalCredits = userCreds[0].totalCredits;
+            const previousAvailableCredits = userCreds[0].availableCredits;
+
+            // Remove ALL credits when subscription is canceled
             await db
                 .update(userCredits)
                 .set({
                     subscriptionCredits: 0,
-                    totalCredits: userCreds[0].bonusCredits,
-                    availableCredits: userCreds[0].bonusCredits,
+                    bonusCredits: 0,
+                    totalCredits: 0,
+                    availableCredits: 0,
+                    usedCredits: 0, // Reset usage as well
                     updatedAt: new Date(),
                 })
                 .where(eq(userCredits.userId, userId));
@@ -263,9 +268,13 @@ export class CreditService {
                 id: `cancel_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
                 userId,
                 action: 'subscription_canceled',
-                creditsUsed: userCreds[0].subscriptionCredits, // Log removed credits
-                description: 'Subscription credits removed due to cancellation',
+                creditsUsed: previousTotalCredits, // Log all removed credits
+                description: `All credits removed due to subscription cancellation (${previousAvailableCredits} available credits removed)`,
             });
+
+            console.log(
+                `Subscription canceled for user ${userId}: Removed ${previousTotalCredits} total credits (${previousAvailableCredits} available)`
+            );
         }
     }
 

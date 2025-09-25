@@ -13,6 +13,7 @@ import {
     SidebarMenuButton,
 } from '@/components/ui/sidebar';
 import { SidebarCreditStatus } from './sidebar-credit-status';
+import LogOutButton from './logout';
 
 export function AppSidebar() {
     return (
@@ -42,7 +43,7 @@ export function AppSidebar() {
 
             <SidebarFooter>
                 <div className="p-2">
-                    <p className="text-xs text-muted-foreground">More features coming soon</p>
+                    <LogOutButton />
                 </div>
             </SidebarFooter>
         </Sidebar>

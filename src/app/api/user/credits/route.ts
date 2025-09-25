@@ -1,3 +1,5 @@
+//TODO: Make sure to fetch the latest credits and subscription details for customer
+
 import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { CreditService, CREDIT_PLANS } from '@/lib/credit-service';

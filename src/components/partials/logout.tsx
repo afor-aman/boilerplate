@@ -1,20 +1,23 @@
-'use client'
-import React from 'react'
-import { signOut } from '@/utils/authHelperClient'  
-import { Button } from '@/components/ui/button'
-import { useRouter } from 'next/navigation'
+'use client';
 
-const logout = () => {
-    const router = useRouter()
+import React from 'react';
+import { Button } from '@/components/ui/button';
+import { signOut } from '@/utils/authHelperClient';
+import { useRouter } from 'next/navigation';
+
+const LogOutButton = () => {
+    const router = useRouter();
+
     const handleLogout = () => {
-        signOut()
-        router.push("/")
-    }
-  return (
-    <div>
-        <Button onClick={handleLogout}>Logout</Button>
-    </div>
-  )
-}
+        signOut();
+        router.push('/');
+    };
 
-export default logout
+    return (
+        <Button variant="outline" onClick={handleLogout} className="text-sm w-full">
+            Logout
+        </Button>
+    );
+};
+
+export default LogOutButton;

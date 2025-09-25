@@ -1,6 +1,5 @@
 import { SidebarProvider, SidebarInset, SidebarTrigger } from '@/components/ui/sidebar';
 import { AppSidebar } from '@/components/partials/app-sidebar';
-import DashboardNavbar from '@/components/partials/dashboard-navbar';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
     return (
@@ -11,9 +10,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     <SidebarTrigger className="-ml-1 md:hidden " />
                     <div className="flex items-center space-x-4">
                         <h1 className="text-xl font-semibold">Dashboard</h1>
-                    </div>
-                    <div className="ml-auto">
-                        <DashboardNavbar />
                     </div>
                 </header>
                 <main className="flex flex-1 flex-col gap-4 p-4">{children}</main>

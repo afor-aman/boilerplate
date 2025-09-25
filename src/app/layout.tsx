@@ -1,6 +1,7 @@
 //TODO: Make sure to check api with jwt and also check how to store the jwt token securely and also store custome data into the jwt
 //TODO: Make things fast and reduce the db calls, securely
-
+//TODO: Check and make sure that every where library consitency exits
+//TODO: Check for redundant code and remove it in final checks
 import type { Metadata } from 'next';
 import { Geist, Geist_Mono } from 'next/font/google';
 import './globals.css';
