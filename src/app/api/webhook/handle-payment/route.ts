@@ -290,69 +290,64 @@ async function handleSubscriptionPaid(subscriptionObject: any) {
             console.log('Updating subscription payment status:', subscriptionId);
 
             // Wrap subscription update and payment creation in a transaction
-            await db.transaction(async (tx) => {
-                // Update subscription
-                await tx
-                    .update(subscription)
-                    .set({
-                        status: 'active', // Ensure status is active after payment
-                        lastPaymentDate: new Date(),
-                        lastTransactionId: last_transaction?.id || null,
-                        currentPeriodStart: subscriptionObject.current_period_start_date
+            // Update subscription
+            await db
+                .update(subscription)
+                .set({
+                    status: 'active', // Ensure status is active after payment
+                    lastPaymentDate: new Date(),
+                    lastTransactionId: last_transaction?.id || null,
+                    currentPeriodStart: subscriptionObject.current_period_start_date
+                        ? new Date(subscriptionObject.current_period_start_date)
+                        : undefined,
+                    currentPeriodEnd: subscriptionObject.current_period_end_date
+                        ? new Date(subscriptionObject.current_period_end_date)
+                        : undefined,
+                    updatedAt: new Date(),
+                })
+                .where(eq(subscription.id, subscriptionId));
+
+            // Create payment record if transaction details available
+            if (last_transaction) {
+                // Check if payment already exists to prevent duplicates
+                const existingPayment = await db
+                    .select()
+                    .from(payment)
+                    .where(eq(payment.transactionId, last_transaction.id));
+
+                if (existingPayment.length === 0) {
+                    await db.insert(payment).values({
+                        id: `pay_${last_transaction.id}`,
+                        userId: foundUser.id,
+                        subscriptionId: subscriptionId,
+                        transactionId: last_transaction.id,
+                        orderId: last_transaction.order || null,
+                        amount: last_transaction.amount_paid || last_transaction.amount || 0,
+                        currency: last_transaction.currency || 'USD',
+                        status: last_transaction.status || 'paid',
+                        paymentMethod: getPaymentMethodFromTransaction(last_transaction),
+                        description: last_transaction.description || 'Subscription payment',
+                        providerCustomerId: customerId,
+                        billingPeriodStart: subscriptionObject.current_period_start_date
                             ? new Date(subscriptionObject.current_period_start_date)
                             : undefined,
-                        currentPeriodEnd: subscriptionObject.current_period_end_date
+                        billingPeriodEnd: subscriptionObject.current_period_end_date
                             ? new Date(subscriptionObject.current_period_end_date)
                             : undefined,
-                        updatedAt: new Date(),
-                    })
-                    .where(eq(subscription.id, subscriptionId));
-
-                // Create payment record if transaction details available
-                if (last_transaction) {
-                    // Check if payment already exists to prevent duplicates
-                    const existingPayment = await tx
-                        .select()
-                        .from(payment)
-                        .where(eq(payment.transactionId, last_transaction.id));
-
-                    if (existingPayment.length === 0) {
-                        await tx.insert(payment).values({
-                            id: `pay_${last_transaction.id}`,
-                            userId: foundUser.id,
-                            subscriptionId: subscriptionId,
-                            transactionId: last_transaction.id,
-                            orderId: last_transaction.order || null,
-                            amount: last_transaction.amount_paid || last_transaction.amount || 0,
-                            currency: last_transaction.currency || 'USD',
-                            status: last_transaction.status || 'paid',
-                            paymentMethod: getPaymentMethodFromTransaction(last_transaction),
-                            description: last_transaction.description || 'Subscription payment',
-                            providerCustomerId: customerId,
-                            billingPeriodStart: subscriptionObject.current_period_start_date
-                                ? new Date(subscriptionObject.current_period_start_date)
-                                : undefined,
-                            billingPeriodEnd: subscriptionObject.current_period_end_date
-                                ? new Date(subscriptionObject.current_period_end_date)
-                                : undefined,
-                            paymentDate: last_transaction.created_at
-                                ? new Date(last_transaction.created_at)
-                                : new Date(),
-                        });
-                        console.log('Created payment record:', {
-                            transactionId: last_transaction.id,
-                            amount: last_transaction.amount_paid || last_transaction.amount,
-                            status: last_transaction.status,
-                            type: last_transaction.type,
-                        });
-                    } else {
-                        console.log(
-                            'Payment already exists, skipping creation:',
-                            last_transaction.id
-                        );
-                    }
+                        paymentDate: last_transaction.created_at
+                            ? new Date(last_transaction.created_at)
+                            : new Date(),
+                    });
+                    console.log('Created payment record:', {
+                        transactionId: last_transaction.id,
+                        amount: last_transaction.amount_paid || last_transaction.amount,
+                        status: last_transaction.status,
+                        type: last_transaction.type,
+                    });
+                } else {
+                    console.log('Payment already exists, skipping creation:', last_transaction.id);
                 }
-            });
+            }
         } else {
             console.log('Subscription not found for payment update:', subscriptionId);
             // This shouldn't happen if subscription.active was processed first
@@ -550,62 +545,57 @@ async function handleOneTimePayment(paymentData: any) {
         const { transaction: transactionId } = order;
 
         // Use database transaction to ensure atomicity
-        await db.transaction(async (tx) => {
-            // Check if one-time purchase already exists
-            const existingPurchase = await tx
-                .select()
-                .from(onetimepurchase)
-                .where(eq(onetimepurchase.id, `otp_${orderId}`));
+        // Check if one-time purchase already exists
+        const existingPurchase = await db
+            .select()
+            .from(onetimepurchase)
+            .where(eq(onetimepurchase.id, `otp_${orderId}`));
 
-            if (existingPurchase.length === 0) {
-                // Create one-time purchase record
-                await tx.insert(onetimepurchase).values({
-                    id: `otp_${orderId}`,
-                    userId: foundUser.id,
-                    product: productName || 'default',
-                    providerCustomerId: customerId,
-                });
-                console.log('Created one-time purchase record:', `otp_${orderId}`);
-            } else {
-                console.log(
-                    'One-time purchase already exists, skipping creation:',
-                    `otp_${orderId}`
-                );
-            }
+        if (existingPurchase.length === 0) {
+            // Create one-time purchase record
+            await db.insert(onetimepurchase).values({
+                id: `otp_${orderId}`,
+                userId: foundUser.id,
+                product: productName || 'default',
+                providerCustomerId: customerId,
+            });
+            console.log('Created one-time purchase record:', `otp_${orderId}`);
+        } else {
+            console.log('One-time purchase already exists, skipping creation:', `otp_${orderId}`);
+        }
 
-            // Check if payment record already exists
-            const existingPayment = await tx
-                .select()
-                .from(payment)
-                .where(eq(payment.transactionId, transactionId));
+        // Check if payment record already exists
+        const existingPayment = await db
+            .select()
+            .from(payment)
+            .where(eq(payment.transactionId, transactionId));
 
-            if (existingPayment.length === 0) {
-                // Create payment record
-                await tx.insert(payment).values({
-                    id: `pay_${orderId}`,
-                    userId: foundUser.id,
-                    subscriptionId: null, // No subscription for one-time payments
-                    transactionId: transactionId,
-                    orderId: orderId,
-                    amount: order.amount_paid || order.amount || 0,
-                    currency: order.currency || 'USD',
-                    status: order.status || 'paid',
-                    paymentMethod: getPaymentMethodFromTransaction({ type: 'onetime' }),
-                    description: `One-time purchase - ${productName}`,
-                    providerCustomerId: customerId,
-                    billingPeriodStart: null, // No billing periods for one-time payments
-                    billingPeriodEnd: null,
-                    paymentDate: order.created_at ? new Date(order.created_at) : new Date(),
-                });
-                console.log('Created payment record for one-time purchase:', {
-                    transactionId,
-                    amount: order.amount_paid || order.amount,
-                    product: productName,
-                });
-            } else {
-                console.log('Payment record already exists, skipping creation:', transactionId);
-            }
-        });
+        if (existingPayment.length === 0) {
+            // Create payment record
+            await db.insert(payment).values({
+                id: `pay_${orderId}`,
+                userId: foundUser.id,
+                subscriptionId: null, // No subscription for one-time payments
+                transactionId: transactionId,
+                orderId: orderId,
+                amount: order.amount_paid || order.amount || 0,
+                currency: order.currency || 'USD',
+                status: order.status || 'paid',
+                paymentMethod: getPaymentMethodFromTransaction({ type: 'onetime' }),
+                description: `One-time purchase - ${productName}`,
+                providerCustomerId: customerId,
+                billingPeriodStart: null, // No billing periods for one-time payments
+                billingPeriodEnd: null,
+                paymentDate: order.created_at ? new Date(order.created_at) : new Date(),
+            });
+            console.log('Created payment record for one-time purchase:', {
+                transactionId,
+                amount: order.amount_paid || order.amount,
+                product: productName,
+            });
+        } else {
+            console.log('Payment record already exists, skipping creation:', transactionId);
+        }
 
         // Add bonus credits for one-time payment
         await CreditService.addBonusCredits(

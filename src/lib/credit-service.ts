@@ -38,85 +38,75 @@ export class CreditService {
         action: string,
         description?: string
     ): Promise<{ success: boolean; remainingCredits: number }> {
-        return await db.transaction(async (tx) => {
-            // Get current credits
-            const userCreds = await tx
-                .select()
-                .from(userCredits)
-                .where(eq(userCredits.userId, userId));
+        // Get current credits
+        const userCreds = await db.select().from(userCredits).where(eq(userCredits.userId, userId));
 
-            if (!userCreds[0] || userCreds[0].availableCredits < amount) {
-                return { success: false, remainingCredits: 0 };
-            }
+        if (!userCreds[0] || userCreds[0].availableCredits < amount) {
+            return { success: false, remainingCredits: 0 };
+        }
 
-            const newAvailable = userCreds[0].availableCredits - amount;
-            const newUsed = userCreds[0].usedCredits + amount;
+        const newAvailable = userCreds[0].availableCredits - amount;
+        const newUsed = userCreds[0].usedCredits + amount;
 
-            // Update credits
-            await tx
-                .update(userCredits)
-                .set({
-                    availableCredits: newAvailable,
-                    usedCredits: newUsed,
-                    updatedAt: new Date(),
-                })
-                .where(eq(userCredits.userId, userId));
+        // Update credits
+        await db
+            .update(userCredits)
+            .set({
+                availableCredits: newAvailable,
+                usedCredits: newUsed,
+                updatedAt: new Date(),
+            })
+            .where(eq(userCredits.userId, userId));
 
-            // Log usage
-            await tx.insert(creditUsage).values({
-                id: `usage_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-                userId,
-                action,
-                creditsUsed: amount,
-                description,
-            });
-
-            return { success: true, remainingCredits: newAvailable };
+        // Log usage
+        await db.insert(creditUsage).values({
+            id: `usage_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+            userId,
+            action,
+            creditsUsed: amount,
+            description,
         });
+
+        return { success: true, remainingCredits: newAvailable };
     }
 
     /**
      * Add bonus credits (from one-time purchases)
      */
     static async addBonusCredits(userId: string, amount: number, source: string) {
-        return await db.transaction(async (tx) => {
-            const userCreds = await tx
-                .select()
-                .from(userCredits)
+        const userCreds = await db.select().from(userCredits).where(eq(userCredits.userId, userId));
+
+        if (userCreds[0]) {
+            // Update existing credits
+            await db
+                .update(userCredits)
+                .set({
+                    bonusCredits: userCreds[0].bonusCredits + amount,
+                    availableCredits: userCreds[0].availableCredits + amount,
+                    totalCredits: userCreds[0].totalCredits + amount,
+                    updatedAt: new Date(),
+                })
                 .where(eq(userCredits.userId, userId));
-
-            if (userCreds[0]) {
-                // Update existing credits
-                await tx
-                    .update(userCredits)
-                    .set({
-                        bonusCredits: userCreds[0].bonusCredits + amount,
-                        availableCredits: userCreds[0].availableCredits + amount,
-                        totalCredits: userCreds[0].totalCredits + amount,
-                        updatedAt: new Date(),
-                    })
-                    .where(eq(userCredits.userId, userId));
-            } else {
-                // Create new credit record
-                await tx.insert(userCredits).values({
-                    id: `credits_${userId}`,
-                    userId,
-                    totalCredits: amount,
-                    usedCredits: 0,
-                    availableCredits: amount,
-                    subscriptionCredits: 0,
-                    bonusCredits: amount,
-                });
-            }
-
-            // Log the credit addition
-            await tx.insert(creditUsage).values({
-                id: `bonus_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+        } else {
+            // Create new credit record
+            await db.insert(userCredits).values({
+                id: `credits_${userId}`,
                 userId,
-                action: 'credit_purchase',
-                creditsUsed: -amount, // Negative for addition
-                description: `Bonus credits added: ${source}`,
+                totalCredits: amount,
+                usedCredits: 0,
+                availableCredits: amount,
+                subscriptionCredits: 0,
+                bonusCredits: amount,
             });
+        }
+
+        // Log the credit addition
+        await db.insert(creditUsage).values({
+            id: `bonus_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+            userId,
+            action: 'credit_purchase',
+            creditsUsed: -amount, // Negative for addition
+            description: `Bonus credits added: ${source}`,
         });
     }
 
@@ -131,50 +121,45 @@ export class CreditService {
             return;
         }
 
-        return await db.transaction(async (tx) => {
-            const userCreds = await tx
-                .select()
-                .from(userCredits)
-                .where(eq(userCredits.userId, userId));
+        const userCreds = await db.select().from(userCredits).where(eq(userCredits.userId, userId));
 
-            if (userCreds[0]) {
-                // Update existing credits - reset subscription credits, keep bonus credits
-                const newTotal = monthlyCredits + userCreds[0].bonusCredits;
-                const newAvailable = monthlyCredits + userCreds[0].bonusCredits;
+        if (userCreds[0]) {
+            // Update existing credits - reset subscription credits, keep bonus credits
+            const newTotal = monthlyCredits + userCreds[0].bonusCredits;
+            const newAvailable = monthlyCredits + userCreds[0].bonusCredits;
 
-                await tx
-                    .update(userCredits)
-                    .set({
-                        subscriptionCredits: monthlyCredits,
-                        totalCredits: newTotal,
-                        availableCredits: newAvailable,
-                        usedCredits: 0, // Reset usage for new period
-                        lastResetDate: new Date(),
-                        updatedAt: new Date(),
-                    })
-                    .where(eq(userCredits.userId, userId));
-            } else {
-                // Create new credit record
-                await tx.insert(userCredits).values({
-                    id: `credits_${userId}`,
-                    userId,
-                    totalCredits: monthlyCredits,
-                    usedCredits: 0,
-                    availableCredits: monthlyCredits,
+            await db
+                .update(userCredits)
+                .set({
                     subscriptionCredits: monthlyCredits,
-                    bonusCredits: 0,
+                    totalCredits: newTotal,
+                    availableCredits: newAvailable,
+                    usedCredits: 0, // Reset usage for new period
                     lastResetDate: new Date(),
-                });
-            }
-
-            // Log the credit reset/initialization
-            await tx.insert(creditUsage).values({
-                id: `reset_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+                    updatedAt: new Date(),
+                })
+                .where(eq(userCredits.userId, userId));
+        } else {
+            // Create new credit record
+            await db.insert(userCredits).values({
+                id: `credits_${userId}`,
                 userId,
-                action: 'subscription_reset',
-                creditsUsed: -monthlyCredits, // Negative for addition
-                description: `Monthly credits reset for ${planName} plan`,
+                totalCredits: monthlyCredits,
+                usedCredits: 0,
+                availableCredits: monthlyCredits,
+                subscriptionCredits: monthlyCredits,
+                bonusCredits: 0,
+                lastResetDate: new Date(),
             });
+        }
+
+        // Log the credit reset/initialization
+        await db.insert(creditUsage).values({
+            id: `reset_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+            userId,
+            action: 'subscription_reset',
+            creditsUsed: -monthlyCredits, // Negative for addition
+            description: `Monthly credits reset for ${planName} plan`,
         });
     }
 
@@ -182,34 +167,29 @@ export class CreditService {
      * Remove subscription credits when subscription is canceled
      */
     static async cancelSubscriptionCredits(userId: string) {
-        return await db.transaction(async (tx) => {
-            const userCreds = await tx
-                .select()
-                .from(userCredits)
+        const userCreds = await db.select().from(userCredits).where(eq(userCredits.userId, userId));
+
+        if (userCreds[0]) {
+            // Keep only bonus credits, remove subscription credits
+            await db
+                .update(userCredits)
+                .set({
+                    subscriptionCredits: 0,
+                    totalCredits: userCreds[0].bonusCredits,
+                    availableCredits: userCreds[0].bonusCredits,
+                    updatedAt: new Date(),
+                })
                 .where(eq(userCredits.userId, userId));
 
-            if (userCreds[0]) {
-                // Keep only bonus credits, remove subscription credits
-                await tx
-                    .update(userCredits)
-                    .set({
-                        subscriptionCredits: 0,
-                        totalCredits: userCreds[0].bonusCredits,
-                        availableCredits: userCreds[0].bonusCredits,
-                        updatedAt: new Date(),
-                    })
-                    .where(eq(userCredits.userId, userId));
-
-                // Log the cancellation
-                await tx.insert(creditUsage).values({
-                    id: `cancel_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-                    userId,
-                    action: 'subscription_canceled',
-                    creditsUsed: userCreds[0].subscriptionCredits, // Log removed credits
-                    description: 'Subscription credits removed due to cancellation',
-                });
-            }
-        });
+            // Log the cancellation
+            await db.insert(creditUsage).values({
+                id: `cancel_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+                userId,
+                action: 'subscription_canceled',
+                creditsUsed: userCreds[0].subscriptionCredits, // Log removed credits
+                description: 'Subscription credits removed due to cancellation',
+            });
+        }
     }
 
     /**
