@@ -124,21 +124,37 @@ export class CreditService {
         const userCreds = await db.select().from(userCredits).where(eq(userCredits.userId, userId));
 
         if (userCreds[0]) {
-            // Update existing credits - reset subscription credits, keep bonus credits
-            const newTotal = monthlyCredits + userCreds[0].bonusCredits;
-            const newAvailable = monthlyCredits + userCreds[0].bonusCredits;
+            // Check if this is actually a new subscription or just a duplicate event
+            const timeSinceLastReset = userCreds[0].lastResetDate
+                ? new Date().getTime() - userCreds[0].lastResetDate.getTime()
+                : Number.MAX_SAFE_INTEGER;
 
-            await db
-                .update(userCredits)
-                .set({
-                    subscriptionCredits: monthlyCredits,
-                    totalCredits: newTotal,
-                    availableCredits: newAvailable,
-                    usedCredits: 0, // Reset usage for new period
-                    lastResetDate: new Date(),
-                    updatedAt: new Date(),
-                })
-                .where(eq(userCredits.userId, userId));
+            // Only reset if last reset was more than 1 hour ago (prevents duplicate event processing)
+            if (timeSinceLastReset > 60 * 60 * 1000) {
+                // Update existing credits - reset subscription credits, keep bonus credits
+                const newTotal = monthlyCredits + userCreds[0].bonusCredits;
+                const newAvailable = monthlyCredits + userCreds[0].bonusCredits;
+
+                await db
+                    .update(userCredits)
+                    .set({
+                        subscriptionCredits: monthlyCredits,
+                        totalCredits: newTotal,
+                        availableCredits: newAvailable,
+                        usedCredits: 0, // Reset usage for new period
+                        lastResetDate: new Date(),
+                        updatedAt: new Date(),
+                    })
+                    .where(eq(userCredits.userId, userId));
+
+                console.log(
+                    `Credit reset completed for user ${userId} with ${monthlyCredits} credits`
+                );
+            } else {
+                console.log(
+                    `Skipping credit reset for user ${userId} - too recent (${Math.round(timeSinceLastReset / 1000)}s ago)`
+                );
+            }
         } else {
             // Create new credit record
             await db.insert(userCredits).values({

@@ -194,18 +194,44 @@ async function handleSubscriptionActive(subscriptionObject: any) {
         const { user: foundUser, response: userErrorResponse } = await findUserByEmail(email);
         if (userErrorResponse) return userErrorResponse;
 
-        // Check if subscription already exists
+        // Check if subscription already exists first
         const existingSubscriptions = await db
             .select()
             .from(subscription)
             .where(eq(subscription.id, subscriptionId));
 
         if (existingSubscriptions.length > 0) {
-            console.log('Updating existing subscription to active:', subscriptionId);
+            console.log('Subscription already exists, updating:', subscriptionId);
             // Update existing subscription
             await db
                 .update(subscription)
                 .set({
+                    status: subscriptionStatus || 'active',
+                    product: productName || 'default',
+                    currentPeriodStart: subscriptionObject.current_period_start_date
+                        ? new Date(subscriptionObject.current_period_start_date)
+                        : undefined,
+                    currentPeriodEnd: subscriptionObject.current_period_end_date
+                        ? new Date(subscriptionObject.current_period_end_date)
+                        : undefined,
+                    trialStart: subscriptionObject.trial_start_date
+                        ? new Date(subscriptionObject.trial_start_date)
+                        : undefined,
+                    trialEnd: subscriptionObject.trial_end_date
+                        ? new Date(subscriptionObject.trial_end_date)
+                        : undefined,
+                    updatedAt: new Date(),
+                })
+                .where(eq(subscription.id, subscriptionId));
+            console.log('Updated existing subscription:', subscriptionId);
+        } else {
+            try {
+                // Try to create new subscription
+                await db.insert(subscription).values({
+                    id: subscriptionId,
+                    userId: foundUser.id,
+                    product: productName || 'default',
+                    providerCustomerId: customerId,
                     status: subscriptionStatus || 'active',
                     currentPeriodStart: subscriptionObject.current_period_start_date
                         ? new Date(subscriptionObject.current_period_start_date)
@@ -213,31 +239,43 @@ async function handleSubscriptionActive(subscriptionObject: any) {
                     currentPeriodEnd: subscriptionObject.current_period_end_date
                         ? new Date(subscriptionObject.current_period_end_date)
                         : undefined,
-                    updatedAt: new Date(),
-                })
-                .where(eq(subscription.id, subscriptionId));
-        } else {
-            console.log('Creating new active subscription:', subscriptionId);
-            // Create new subscription
-            await db.insert(subscription).values({
-                id: subscriptionId,
-                userId: foundUser.id,
-                product: productName || 'default',
-                providerCustomerId: customerId,
-                status: subscriptionStatus || 'active',
-                currentPeriodStart: subscriptionObject.current_period_start_date
-                    ? new Date(subscriptionObject.current_period_start_date)
-                    : undefined,
-                currentPeriodEnd: subscriptionObject.current_period_end_date
-                    ? new Date(subscriptionObject.current_period_end_date)
-                    : undefined,
-                trialStart: subscriptionObject.trial_start_date
-                    ? new Date(subscriptionObject.trial_start_date)
-                    : undefined,
-                trialEnd: subscriptionObject.trial_end_date
-                    ? new Date(subscriptionObject.trial_end_date)
-                    : undefined,
-            });
+                    trialStart: subscriptionObject.trial_start_date
+                        ? new Date(subscriptionObject.trial_start_date)
+                        : undefined,
+                    trialEnd: subscriptionObject.trial_end_date
+                        ? new Date(subscriptionObject.trial_end_date)
+                        : undefined,
+                });
+                console.log('Created new subscription:', subscriptionId);
+            } catch (insertError: any) {
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                // If still fails due to race condition, try to update
+                if (insertError?.code === '23505') {
+                    console.log('Race condition detected, updating subscription:', subscriptionId);
+                    await db
+                        .update(subscription)
+                        .set({
+                            status: subscriptionStatus || 'active',
+                            product: productName || 'default',
+                            currentPeriodStart: subscriptionObject.current_period_start_date
+                                ? new Date(subscriptionObject.current_period_start_date)
+                                : undefined,
+                            currentPeriodEnd: subscriptionObject.current_period_end_date
+                                ? new Date(subscriptionObject.current_period_end_date)
+                                : undefined,
+                            trialStart: subscriptionObject.trial_start_date
+                                ? new Date(subscriptionObject.trial_start_date)
+                                : undefined,
+                            trialEnd: subscriptionObject.trial_end_date
+                                ? new Date(subscriptionObject.trial_end_date)
+                                : undefined,
+                            updatedAt: new Date(),
+                        })
+                        .where(eq(subscription.id, subscriptionId));
+                } else {
+                    throw insertError;
+                }
+            }
         }
 
         // Initialize credits for the subscription
@@ -349,12 +387,99 @@ async function handleSubscriptionPaid(subscriptionObject: any) {
                 }
             }
         } else {
-            console.log('Subscription not found for payment update:', subscriptionId);
-            // This shouldn't happen if subscription.active was processed first
-            return NextResponse.json(
-                { error: 'Subscription not found for payment update' },
-                { status: 404 }
-            );
+            console.log('Subscription not found, creating it with payment data:', subscriptionId);
+            // Create the subscription record if it doesn't exist (payment came before subscription.active)
+            const { product } = subscriptionObject;
+            const productName = product?.name || 'default';
+
+            try {
+                await db.insert(subscription).values({
+                    id: subscriptionId,
+                    userId: foundUser.id,
+                    product: productName,
+                    providerCustomerId: customerId,
+                    status: 'active', // Set to active since payment was successful
+                    lastPaymentDate: new Date(),
+                    lastTransactionId: last_transaction?.id || null,
+                    currentPeriodStart: subscriptionObject.current_period_start_date
+                        ? new Date(subscriptionObject.current_period_start_date)
+                        : undefined,
+                    currentPeriodEnd: subscriptionObject.current_period_end_date
+                        ? new Date(subscriptionObject.current_period_end_date)
+                        : undefined,
+                });
+                console.log('Created subscription from payment event:', subscriptionId);
+
+                // Initialize credits for the new subscription
+                await CreditService.initializeSubscriptionCredits(foundUser.id, productName);
+                console.log('Initialized credits for subscription:', subscriptionId);
+            } catch (insertError: any) {
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                if (insertError?.code === '23505') {
+                    console.log(
+                        'Subscription was created by another process, updating with payment data:',
+                        subscriptionId
+                    );
+                    // Another process created it, update with payment info
+                    await db
+                        .update(subscription)
+                        .set({
+                            status: 'active',
+                            lastPaymentDate: new Date(),
+                            lastTransactionId: last_transaction?.id || null,
+                            currentPeriodStart: subscriptionObject.current_period_start_date
+                                ? new Date(subscriptionObject.current_period_start_date)
+                                : undefined,
+                            currentPeriodEnd: subscriptionObject.current_period_end_date
+                                ? new Date(subscriptionObject.current_period_end_date)
+                                : undefined,
+                            updatedAt: new Date(),
+                        })
+                        .where(eq(subscription.id, subscriptionId));
+                } else {
+                    throw insertError;
+                }
+            }
+
+            // Create payment record if transaction details available
+            if (last_transaction) {
+                // Check if payment already exists to prevent duplicates
+                const existingPayment = await db
+                    .select()
+                    .from(payment)
+                    .where(eq(payment.transactionId, last_transaction.id));
+
+                if (existingPayment.length === 0) {
+                    await db.insert(payment).values({
+                        id: `pay_${last_transaction.id}`,
+                        userId: foundUser.id,
+                        subscriptionId: subscriptionId,
+                        transactionId: last_transaction.id,
+                        orderId: last_transaction.order || null,
+                        amount: last_transaction.amount_paid || last_transaction.amount || 0,
+                        currency: last_transaction.currency || 'USD',
+                        status: last_transaction.status || 'paid',
+                        paymentMethod: getPaymentMethodFromTransaction(last_transaction),
+                        description: last_transaction.description || 'Subscription payment',
+                        providerCustomerId: customerId,
+                        billingPeriodStart: subscriptionObject.current_period_start_date
+                            ? new Date(subscriptionObject.current_period_start_date)
+                            : undefined,
+                        billingPeriodEnd: subscriptionObject.current_period_end_date
+                            ? new Date(subscriptionObject.current_period_end_date)
+                            : undefined,
+                        paymentDate: last_transaction.created_at
+                            ? new Date(last_transaction.created_at)
+                            : new Date(),
+                    });
+                    console.log('Created payment record for new subscription:', {
+                        transactionId: last_transaction.id,
+                        amount: last_transaction.amount_paid || last_transaction.amount,
+                    });
+                } else {
+                    console.log('Payment already exists, skipping creation:', last_transaction.id);
+                }
+            }
         }
 
         console.log('Successfully processed subscription payment:', {
@@ -675,8 +800,15 @@ async function markEventAsProcessed(eventId: string, eventType: string): Promise
             id: eventId,
             eventType: eventType,
         });
-    } catch (error) {
-        console.error('Error marking event as processed:', error);
+        console.log('Marked event as processed:', eventId);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } catch (error: any) {
+        // If it's a duplicate key error, that's actually fine - event was already marked
+        if (error?.code === '23505') {
+            console.log('Event was already marked as processed:', eventId);
+        } else {
+            console.error('Error marking event as processed:', error);
+        }
         // Don't throw error - allow webhook processing to continue
     }
 }

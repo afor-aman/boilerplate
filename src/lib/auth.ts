@@ -22,7 +22,7 @@ export const auth = betterAuth({
             '/sign-in/email': {
                 //Work for the sign-in/email route only
                 window: 100,
-                max: 1,
+                max: 10,
             },
             '/sign-up/email': {
                 //Work for the sign-up/email route only

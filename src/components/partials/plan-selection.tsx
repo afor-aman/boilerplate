@@ -12,7 +12,7 @@ const plans = [
         credits: '100 credits',
         features: ['100 monthly credits', 'Basic API access', 'Email support', 'Standard features'],
         popular: false,
-        href: 'https://www.creem.io/test/payment/prod_2IVO0l9mdB3LYzdKYJRWQ7?variant=starter',
+        href: process.env.NEXT_PUBLIC_STARTER_PLAN,
     },
     {
         name: 'Pro',
@@ -27,7 +27,7 @@ const plans = [
             'Team collaboration',
         ],
         popular: true,
-        href: 'https://www.creem.io/test/payment/prod_2IVO0l9mdB3LYzdKYJRWQ7?variant=pro',
+        href: process.env.NEXT_PUBLIC_PRO_PLAN,
     },
     {
         name: 'Ultimate',
@@ -43,7 +43,7 @@ const plans = [
             'Dedicated account manager',
         ],
         popular: false,
-        href: 'https://www.creem.io/test/payment/prod_2IVO0l9mdB3LYzdKYJRWQ7?variant=ultimate',
+        href: process.env.NEXT_PUBLIC_ULTIMATE_PLAN,
     },
 ];
 

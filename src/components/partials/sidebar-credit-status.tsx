@@ -31,6 +31,7 @@ interface UserStatus {
 export function SidebarCreditStatus() {
     const [userStatus, setUserStatus] = useState<UserStatus | null>(null);
     const [loading, setLoading] = useState(true);
+    const [managingPlan, setManagingPlan] = useState(false);
 
     useEffect(() => {
         const fetchUserStatus = async () => {
@@ -49,6 +50,30 @@ export function SidebarCreditStatus() {
 
         fetchUserStatus();
     }, []);
+
+    const handleManagePlan = async () => {
+        setManagingPlan(true);
+        try {
+            const response = await fetch('/api/user/manage-plan', {
+                method: 'POST',
+            });
+
+            if (response.ok) {
+                const data = await response.json();
+                if (data.customer_portal_link) {
+                    // Open customer portal in new tab
+                    window.open(data.customer_portal_link, '_blank', 'noopener,noreferrer');
+                }
+            } else {
+                console.error('Failed to get customer portal link');
+                // You could add a toast notification here
+            }
+        } catch (error) {
+            console.error('Error opening customer portal:', error);
+        } finally {
+            setManagingPlan(false);
+        }
+    };
 
     if (loading) {
         return (
@@ -140,8 +165,14 @@ export function SidebarCreditStatus() {
                     </a>
                 </Button>
             ) : (
-                <Button size="sm" variant="outline" className="w-full text-xs">
-                    Manage Plan
+                <Button
+                    size="sm"
+                    variant="outline"
+                    className="w-full text-xs"
+                    onClick={handleManagePlan}
+                    disabled={managingPlan}
+                >
+                    {managingPlan ? 'Opening...' : 'Manage Plan'}
                 </Button>
             )}
         </div>
