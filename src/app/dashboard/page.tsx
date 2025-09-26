@@ -132,9 +132,56 @@ const Dashboard = () => {
                         processing job.
                     </p>
 
+                    {!userStatus?.plan.isActive && (
+                        <div className="mb-4 p-4 bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800 rounded-lg">
+                            <div className="flex items-center gap-2">
+                                <div className="h-2 w-2 bg-red-500 rounded-full"></div>
+                                <span className="text-sm text-red-800 dark:text-red-200 font-medium">
+                                    Subscription Required
+                                </span>
+                            </div>
+                            <p className="text-xs text-red-700 dark:text-red-300 mt-1">
+                                You need an active subscription to use AI generation features.
+                            </p>
+                        </div>
+                    )}
+
+                    {/* Credit Status Display */}
+                    {userStatus && (
+                        <div className="mb-4 p-3 bg-muted rounded-lg">
+                            <div className="flex justify-between items-center text-sm">
+                                <span>Available Credits:</span>
+                                <span
+                                    className={`font-medium ${
+                                        (userStatus.credits.available || 0) < 10
+                                            ? 'text-orange-600'
+                                            : 'text-primary'
+                                    }`}
+                                >
+                                    {userStatus.credits.available || 0} /{' '}
+                                    {userStatus.credits.total || 0}
+                                </span>
+                            </div>
+                            {(userStatus.credits.available || 0) < 10 && (
+                                <p className="text-xs text-orange-600 mt-1">
+                                    You need at least 10 credits to use this feature.
+                                </p>
+                            )}
+                            {!userStatus.plan.isActive && (
+                                <p className="text-xs text-red-600 mt-1">
+                                    You need an active subscription to use this feature.
+                                </p>
+                            )}
+                        </div>
+                    )}
+
                     <Button
                         onClick={handleUseCredits}
-                        disabled={isConsumingCredits || (userStatus?.credits.available || 0) < 10}
+                        disabled={
+                            isConsumingCredits ||
+                            (userStatus?.credits.available || 0) < 10 ||
+                            !userStatus?.plan.isActive
+                        }
                         className="w-full sm:w-auto"
                     >
                         {isConsumingCredits ? (

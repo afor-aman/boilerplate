@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { CreditService } from '@/lib/credit-service';
+import { getUserSubscriptionStatus } from '@/lib/subscription-check';
 import { headers } from 'next/headers';
 
 export async function POST(request: NextRequest) {
@@ -21,7 +22,21 @@ export async function POST(request: NextRequest) {
         const userId = session.user.id;
         const requiredCredits = 10;
 
-        // 2. Check that user has 10 credits to perform a job
+        // 2. Check that user has an active subscription
+        const subscriptionStatus = await getUserSubscriptionStatus(userId);
+
+        if (!subscriptionStatus.hasActiveSubscription) {
+            return NextResponse.json(
+                {
+                    error: 'Active subscription required',
+                    message:
+                        'You need an active subscription to use this feature. Please upgrade your plan.',
+                },
+                { status: 403 }
+            );
+        }
+
+        // 3. Check that user has 10 credits to perform a job
         const hasEnoughCredits = await CreditService.hasCredits(userId, requiredCredits);
 
         if (!hasEnoughCredits) {
@@ -39,10 +54,10 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        // 3. Simulate the job for 2 seconds
+        // 4. Simulate the job for 2 seconds
         await new Promise((resolve) => setTimeout(resolve, 2000));
 
-        // 4. Deduct the credit
+        // 5. Deduct the credit
         const creditResult = await CreditService.consumeCredits(
             userId,
             requiredCredits,
@@ -57,7 +72,7 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        // 5. Send the response back with updated credit information
+        // 6. Send the response back with updated credit information
         const updatedCredits = await CreditService.getUserCredits(userId);
 
         return NextResponse.json({

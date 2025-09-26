@@ -57,7 +57,7 @@ export function SidebarCreditStatus() {
 
     const { credits, plan } = userStatus;
     const isLowCredits = credits.available < 20;
-    const needsTopUp = credits.available < 50;
+    const needsTopUp = credits.available < 50 && plan.isActive;
     const creditColor = isLowCredits ? 'text-orange-600' : 'text-primary';
 
     return (
