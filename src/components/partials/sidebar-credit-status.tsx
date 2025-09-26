@@ -2,54 +2,20 @@
 
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { CreditCard, TrendingUp } from 'lucide-react';
+import { CreditCard, TrendingUp, Loader2, Plus } from 'lucide-react';
+import { useCreditStore } from '@/lib/credit-store';
 
-interface CreditData {
-    available: number;
-    total: number;
-    used: number;
-    subscription: number;
-    bonus: number;
-    percentage: number;
-}
-
-interface PlanData {
-    name: string;
-    displayName: string;
-    status: string;
-    isActive: boolean;
-    price: string;
-    monthlyCredits: number;
-    currentPeriodEnd: string | null;
-}
-
-interface UserStatus {
-    credits: CreditData;
-    plan: PlanData;
-}
+// Remove local interfaces since they're now in the store
 
 export function SidebarCreditStatus() {
-    const [userStatus, setUserStatus] = useState<UserStatus | null>(null);
-    const [loading, setLoading] = useState(true);
     const [managingPlan, setManagingPlan] = useState(false);
 
-    useEffect(() => {
-        const fetchUserStatus = async () => {
-            try {
-                const response = await fetch('/api/user/credits');
-                if (response.ok) {
-                    const data = await response.json();
-                    setUserStatus(data);
-                }
-            } catch (error) {
-                console.error('Error fetching user status:', error);
-            } finally {
-                setLoading(false);
-            }
-        };
+    // Zustand store
+    const { userStatus, loading, fetchUserStatus, isConsumingCredits } = useCreditStore();
 
+    useEffect(() => {
         fetchUserStatus();
-    }, []);
+    }, [fetchUserStatus]);
 
     const handleManagePlan = async () => {
         setManagingPlan(true);
@@ -91,6 +57,7 @@ export function SidebarCreditStatus() {
 
     const { credits, plan } = userStatus;
     const isLowCredits = credits.available < 20;
+    const needsTopUp = credits.available < 50;
     const creditColor = isLowCredits ? 'text-orange-600' : 'text-primary';
 
     return (
@@ -116,15 +83,22 @@ export function SidebarCreditStatus() {
             <div className="space-y-2">
                 <div className="flex items-center justify-between text-sm">
                     <span className="text-muted-foreground">Credits</span>
-                    <span className={`font-medium ${creditColor}`}>
-                        {credits.available.toLocaleString()}/{credits.total.toLocaleString()}
-                    </span>
+                    <div className="flex items-center gap-2">
+                        <span
+                            className={`font-medium transition-colors duration-300 ${creditColor}`}
+                        >
+                            {credits.available.toLocaleString()}/{credits.total.toLocaleString()}
+                        </span>
+                        {isConsumingCredits && (
+                            <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
+                        )}
+                    </div>
                 </div>
 
                 {/* Progress Bar */}
                 <div className="w-full bg-secondary h-2 rounded-full overflow-hidden">
                     <div
-                        className={`h-full rounded-full transition-all ${
+                        className={`h-full rounded-full transition-all duration-500 ease-out ${
                             isLowCredits ? 'bg-orange-500' : 'bg-primary'
                         }`}
                         style={{ width: `${credits.percentage}%` }}
@@ -140,9 +114,27 @@ export function SidebarCreditStatus() {
 
             {/* Warning for Low Credits */}
             {isLowCredits && (
-                <div className="flex items-center gap-2 p-2 bg-orange-50 dark:bg-orange-950/20 rounded-md">
-                    <TrendingUp className="h-4 w-4 text-orange-600" />
-                    <span className="text-xs text-orange-600">Low credits remaining</span>
+                <div
+                    className={`flex items-center gap-2 p-2 rounded-md ${
+                        credits.available < 10
+                            ? 'bg-red-50 dark:bg-red-950/20'
+                            : 'bg-orange-50 dark:bg-orange-950/20'
+                    }`}
+                >
+                    <TrendingUp
+                        className={`h-4 w-4 ${
+                            credits.available < 10 ? 'text-red-600' : 'text-orange-600'
+                        }`}
+                    />
+                    <span
+                        className={`text-xs ${
+                            credits.available < 10 ? 'text-red-600' : 'text-orange-600'
+                        }`}
+                    >
+                        {credits.available < 10
+                            ? 'Critical: Very low credits'
+                            : 'Low credits remaining'}
+                    </span>
                 </div>
             )}
 
@@ -151,6 +143,24 @@ export function SidebarCreditStatus() {
                 <div className="text-xs text-muted-foreground text-center">
                     {plan.price}/month • {plan.monthlyCredits.toLocaleString()} credits
                 </div>
+            )}
+
+            {/* Top-up Button for Low Credits */}
+            {needsTopUp && (
+                <Button
+                    size="sm"
+                    className="w-full text-xs bg-orange-600 hover:bg-orange-700 text-white mb-2"
+                    asChild
+                >
+                    <a
+                        href="https://www.creem.io/test/payment/prod_4Pqm1SdZu8vFirUAUDwz2u"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                    >
+                        <Plus className="mr-1 h-3 w-3" />
+                        Top Up Credits
+                    </a>
+                </Button>
             )}
 
             {/* Upgrade/Manage Button */}
