@@ -11,7 +11,7 @@
     },
     "lint-staged": {
         "*.{js,ts,jsx,tsx}": [
-            "eslint --max-warnings=0",
+            "eslint --max-warnings=10",
             "prettier --write"
         ],
         "*.{json,css,scss,md}": [

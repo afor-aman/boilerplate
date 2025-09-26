@@ -248,6 +248,7 @@ async function handleSubscriptionActive(subscriptionObject: any) {
                 });
                 console.log('Created new subscription:', subscriptionId);
             } catch (insertError: any) {
+                //eslint-disable-next-line @typescript-eslint/no-explicit-any
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 // If still fails due to race condition, try to update
                 if (insertError?.code === '23505') {
@@ -414,6 +415,7 @@ async function handleSubscriptionPaid(subscriptionObject: any) {
                 await CreditService.initializeSubscriptionCredits(foundUser.id, productName);
                 console.log('Initialized credits for subscription:', subscriptionId);
             } catch (insertError: any) {
+                //eslint-disable-next-line @typescript-eslint/no-explicit-any
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 if (insertError?.code === '23505') {
                     console.log(

@@ -16,7 +16,16 @@ export class CreditService {
      * Get user's current credit status
      */
     static async getUserCredits(userId: string) {
-        const credits = await db.select().from(userCredits).where(eq(userCredits.userId, userId));
+        const credits = await db
+            .select({
+                availableCredits: userCredits.availableCredits,
+                totalCredits: userCredits.totalCredits,
+                usedCredits: userCredits.usedCredits,
+                subscriptionCredits: userCredits.subscriptionCredits,
+                bonusCredits: userCredits.bonusCredits,
+            })
+            .from(userCredits)
+            .where(eq(userCredits.userId, userId));
 
         return credits[0] || null;
     }

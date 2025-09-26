@@ -29,6 +29,7 @@ const Dashboard = () => {
                 }
 
                 setSession(session);
+                console.log('🚀REciee ~ fetchSessionAndSubscription ~ session:', session);
 
                 // Then check subscription status
                 const response = await fetch('/api/user/subscription-status');
